@@ -47,11 +47,11 @@ function buildWaterfallData(d: EntityMetrics): WaterfallItem[] {
   const admin = Math.abs(d.admin_expenses ?? 0);
   const depr = Math.abs(d.depreciation ?? 0);
   const noi = d.net_operating_income ?? (gm - admin - depr);
-  const tpi = d.total_provisions_impairments ?? 0;
+  const tpi = d.total_provisions_impairments ?? 0; // signed: negative = net release
   // "Other" between operating profit and pre-tax: covers gains/losses not in provisions
   const ptp = d.pre_tax_profit ?? 0;
   const otherGainsLosses = ptp - noi + tpi;
-  const tax = Math.abs(d.tax_charge ?? 0);
+  const tax = d.tax_charge ?? 0; // signed: negative = tax credit
   const np = d.net_profit ?? 0;
 
   const items: WaterfallItem[] = [];
@@ -80,8 +80,8 @@ function buildWaterfallData(d: EntityMetrics): WaterfallItem[] {
   // Operating Profit subtotal
   items.push({ name: "Operating Profit", base: 0, delta: noi, isSubtotal: true, isNegative: noi < 0 });
 
-  // Provisions & Impairments (negative)
-  items.push({ name: "Prov. & Impairm.", base: noi, delta: -tpi, isSubtotal: false, isNegative: true });
+  // Provisions & Impairments (a charge lowers profit, a release raises it)
+  items.push({ name: "Prov. & Impairm.", base: noi, delta: -tpi, isSubtotal: false, isNegative: tpi > 0 });
 
   // Other gains/losses
   const otherBase = noi - tpi;
@@ -90,8 +90,8 @@ function buildWaterfallData(d: EntityMetrics): WaterfallItem[] {
   // Pre-Tax Profit subtotal
   items.push({ name: "Pre-Tax Profit", base: 0, delta: ptp, isSubtotal: true, isNegative: ptp < 0 });
 
-  // Tax (negative)
-  items.push({ name: "Tax", base: ptp, delta: -tax, isSubtotal: false, isNegative: true });
+  // Tax (a charge lowers profit, a credit raises it)
+  items.push({ name: "Tax", base: ptp, delta: -tax, isSubtotal: false, isNegative: tax > 0 });
 
   // Net Profit subtotal
   items.push({ name: "Net Profit", base: 0, delta: np, isSubtotal: true, isNegative: np < 0 });

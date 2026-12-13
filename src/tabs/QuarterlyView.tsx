@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { QuarterlyJSON, EntityName, EntityMetrics } from "../lib/types";
 import { ENTITY_NAMES } from "../lib/types";
 import { ENTITY_COLORS } from "../lib/colors";
+import { eurM, fmtPct, pctChange } from "../lib/format";
 import { generateQuarterlyCommentary } from "../lib/quarterlyCommentary";
 import TrendChart from "../components/TrendChart";
 import CommentaryBox from "../components/CommentaryBox";
@@ -19,10 +20,11 @@ interface QRow {
   indent?: boolean;
   isSeparator?: boolean;
   lowerIsBetter?: boolean; // costs, provisions, C/I: growth = bad = red
+  isRatio?: boolean; // already a %, so changes are shown in percentage points
   compute?: (d: EntityMetrics) => number | null;
 }
 
-const eurFmt = (v: number) => `€${Math.abs(v).toFixed(1)}M`;
+const eurFmt = (v: number) => eurM(v);
 const pctFmt = (v: number) => `${v.toFixed(1)}%`;
 
 const Q_ROWS: QRow[] = [
@@ -52,8 +54,8 @@ const Q_ROWS: QRow[] = [
   { key: "tax_charge",                   label: "(Tax)",                  format: eurFmt, lowerIsBetter: true },
   { key: "net_profit",                   label: "NET PROFIT",             format: eurFmt, isSubtotal: true },
   { key: null, label: "", isSeparator: true },
-  { key: "cost_to_income_pct", label: "Cost-to-Income",      format: pctFmt, lowerIsBetter: true },
-  { key: "roe_pct",            label: "ROE (annualized est.)", format: pctFmt },
+  { key: "cost_to_income_pct", label: "Cost-to-Income",      format: pctFmt, lowerIsBetter: true, isRatio: true },
+  { key: "roe_pct",            label: "ROE (annualized est.)", format: pctFmt, isRatio: true },
 ];
 
 function getVal(row: QRow, d: EntityMetrics | undefined): number | null {
@@ -203,12 +205,16 @@ export default function QuarterlyView({ quarterly, entity }: Props) {
                       const cv = compareData ? getVal(row, compareData[eName]) : null;
                       const isHighlighted = eName === entity;
 
-                      // Use absolute values so sign always means "grew/shrank"
-                      // regardless of whether the metric is stored as negative
-                      let delta: number | null = null;
-                      if (v != null && cv != null && Math.abs(cv) !== 0) {
-                        delta = ((Math.abs(v) - Math.abs(cv)) / Math.abs(cv)) * 100;
-                      }
+                      const delta = row.isRatio
+                        ? v != null && cv != null ? v - cv : null
+                        : pctChange(v, cv);
+                      // A % change is not meaningful once either side is negative
+                      // (loss, release, tax credit); the colour still shows direction.
+                      const deltaText =
+                        delta == null ? ""
+                        : row.isRatio ? `${delta > 0 ? "+" : ""}${delta.toFixed(1)}pp`
+                        : v! < 0 || cv! < 0 ? "n.m."
+                        : fmtPct(delta);
 
                       const fmt = row.format ?? eurFmt;
                       const deltaGood = row.lowerIsBetter ? delta != null && delta < 0 : delta != null && delta > 0;
@@ -233,8 +239,7 @@ export default function QuarterlyView({ quarterly, entity }: Props) {
                               className="ml-1.5 text-[10px] font-normal"
                               style={{ color: deltaGood ? "#34d399" : deltaBad ? "#f87171" : "#94a3b8" }}
                             >
-                              {delta > 0 ? "+" : ""}
-                              {delta.toFixed(0)}%
+                              {deltaText}
                             </span>
                           )}
                         </td>
@@ -246,6 +251,9 @@ export default function QuarterlyView({ quarterly, entity }: Props) {
             </tbody>
           </table>
         </div>
+        <p className="px-5 py-2.5 text-[11px] text-slate-500 border-t border-slate-700/50">
+          A minus sign on a profit line is a loss; on a cost line it is a release or tax credit (a gain). n.m. = change not meaningful.
+        </p>
       </div>
 
       {/* Automated Intelligence — selected quarter */}

@@ -7,6 +7,7 @@ import {
   esiAnnualWithInversis, esiQuarterlyWithInversis,
   esiAnnualWithAverages, esiQuarterlyWithAverages,
 } from "./lib/esiEntities";
+import { reportingFirmCount } from "./lib/esiKpis";
 import annualRaw from "./data/annual.json";
 import quarterlyRaw from "./data/quarterly.json";
 import esiAnnualRaw from "./data/esi_annual.json";
@@ -48,6 +49,10 @@ const esiQuarterly = esiQuarterlyWithInversis(
   esiQuarterlyWithAverages(withoutQuarter(esiQuarterlyRaw as unknown as EsiQuarterlyJSON, "2021-Q4")),
   quarterly,
 );
+
+// Firms with individual CNMV accounts in the latest period.
+const ESI_LATEST = String(esiAnnual._metadata.years[esiAnnual._metadata.years.length - 1]);
+const ESI_FIRMS = reportingFirmCount(esiAnnual, ESI_LATEST, "SV") + reportingFirmCount(esiAnnual, ESI_LATEST, "AV");
 
 type View = "banking" | "esi";
 type EsiTabId = "esi_market" | "esi_trends" | "esi_benchmark" | "esi_league";
@@ -145,7 +150,7 @@ export default function App() {
               </p>
               <p className="text-xs text-slate-600">
                 {esi
-                  ? `${esiAnnual._metadata.years[0]}–${esiAnnual._metadata.years[esiAnnual._metadata.years.length - 1]} | ${esiQuarterly.quarters.length} quarters | ${esiAnnual._metadata.entities.length} entities`
+                  ? `${esiAnnual._metadata.years[0]}–${esiAnnual._metadata.years[esiAnnual._metadata.years.length - 1]} | ${esiQuarterly.quarters.length} quarters | ${ESI_FIRMS} firms`
                   : `FY ${annual._metadata.years[0]}–${annual._metadata.years[annual._metadata.years.length - 1]} | ${quarterly.quarters.length} quarters`}
               </p>
             </div>

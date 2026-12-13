@@ -459,24 +459,26 @@ def compute_ratios(
                 gm - abs(admin) - (abs(depr) if depr else 0), 2
             )
 
-        # Total Provisions & Impairments
+        # Total Provisions & Impairments — signed sum, as BdE reports them: positive =
+        # charge, negative = release. (Summing absolute values turned releases into costs.)
         prov = d.get("provisions")
         imp_fa = d.get("impairment_financial_assets")
         imp_sub = d.get("impairment_subsidiaries")
         imp_nf = d.get("impairment_non_financial")
         prov_parts = [v for v in [prov, imp_fa, imp_sub, imp_nf] if v is not None]
         if prov_parts:
-            d["total_provisions_impairments"] = round(sum(abs(v) for v in prov_parts), 2)
+            d["total_provisions_impairments"] = round(sum(prov_parts), 2)
 
-        # Effective Tax Rate (%) = |tax_charge| / pre_tax_profit * 100
+        # Effective Tax Rate (%) = tax_charge / pre_tax_profit * 100 (negative = tax credit)
         tax = d.get("tax_charge")
         ptp = d.get("pre_tax_profit")
         if tax is not None and ptp is not None and ptp > 0:
-            d["effective_tax_rate_pct"] = round(abs(tax) / ptp * 100, 1)
+            d["effective_tax_rate_pct"] = round(tax / ptp * 100, 1)
 
-        # Cost of Risk (bps) = |impairment_financial_assets| / total_assets * 10000
+        # Cost of Risk (bps) = impairment_financial_assets / total_assets * 10000
+        # (negative = net release)
         if imp_fa is not None and ta is not None and ta != 0:
-            d["cost_of_risk_bps"] = round(abs(imp_fa) / ta * 10000, 1)
+            d["cost_of_risk_bps"] = round(imp_fa / ta * 10000, 1)
 
         # --- Capital & Payout derived metrics ---
 
@@ -633,9 +635,9 @@ def main():
     # period already IS the year-to-date figure (e.g. 202606 = H1 2026). Expose it
     # as a partial-year "annual" entry so every year-selector-driven tab can show
     # the current year. Flows stay actual (half-year); flow-over-stock ratios are
-    # annualised (x 12/months) for comparability with full years; a raw prior-year
-    # YTD snapshot is attached under "ytd_prior" so YoY growth can be measured
-    # like-for-like (H1 vs H1). The _metadata.ytd map lets the UI label the year.
+    # annualised (x 12/months) for comparability with full years; the same window one
+    # year earlier, on the same basis, is attached under "ytd_prior" so every YoY
+    # comparison is like-for-like (9M vs 9M). _metadata.ytd lets the UI label the year.
     partial_periods = [p for p in all_periods if not p.endswith("12")]
     if partial_periods:
         latest_partial = partial_periods[-1]
@@ -652,10 +654,8 @@ def main():
                 "opex_assets_bps": 0, "earning_asset_yield_pct": 2,
                 "funding_cost_pct": 2, "cost_of_risk_bps": 1,
             }
-            ytd_entry = copy.deepcopy(period_data[latest_partial])
-            prior_ytd_period = f"{py - 1}{mm}"  # same YTD window one year earlier
-            for e in ENTITY_NAMES:
-                d = ytd_entry[e]
+
+            def annualise_ratios(d: dict[str, float | None]) -> None:
                 for k, ndigits in ANNUALISE_KEYS.items():
                     if d.get(k) is not None:
                         d[k] = round(d[k] * factor, ndigits)
@@ -664,10 +664,17 @@ def main():
                     d["interest_spread_pct"] = round(
                         d["earning_asset_yield_pct"] - d["funding_cost_pct"], 2
                     )
-                # Attach raw prior-year YTD snapshot and compute like-for-like Jaws.
+
+            ytd_entry = copy.deepcopy(period_data[latest_partial])
+            prior_ytd_period = f"{py - 1}{mm}"  # same YTD window one year earlier
+            for e in ENTITY_NAMES:
+                d = ytd_entry[e]
+                annualise_ratios(d)
+                # Attach the prior-year YTD snapshot and compute like-for-like Jaws.
                 if prior_ytd_period in period_data:
                     prior = period_data[prior_ytd_period][e]
                     d["ytd_prior"] = copy.deepcopy(prior)
+                    annualise_ratios(d["ytd_prior"])
                     gm_c, gm_p = d.get("gross_margin"), prior.get("gross_margin")
                     admin_c, admin_p = d.get("admin_expenses"), prior.get("admin_expenses")
                     depr_c, depr_p = d.get("depreciation"), prior.get("depreciation")

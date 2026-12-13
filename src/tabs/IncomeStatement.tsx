@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AnnualJSON, EntityName, EntityMetrics, MetricKey } from "../lib/types";
+import { eurM, fmtChange } from "../lib/format";
 import { isYtdYear, shortYearLabel, yearLabel, ytdInfo, ytdPeriodTag } from "../lib/periods";
 import WaterfallChart from "../components/WaterfallChart";
 import TrendChart from "../components/TrendChart";
@@ -17,7 +18,7 @@ interface PLRow {
   indent?: boolean;
   isSubtotal?: boolean;
   isSeparator?: boolean;
-  negate?: boolean;
+  negate?: boolean; // cost line: positive = charge, negative = release or credit
   compute?: (d: EntityMetrics) => number | null;
 }
 
@@ -54,21 +55,20 @@ const PL_ROWS: PLRow[] = [
   { key: "tax_charge", label: "(Tax)", negate: true },
   { key: "net_profit", label: "E) NET PROFIT", isSubtotal: true },
   { key: null, label: "", isSeparator: true },
-  { key: "effective_tax_rate_pct", label: "Effective Tax Rate" },
-  { key: "cost_of_risk_bps", label: "Cost of Risk (bps)" },
+  { key: "effective_tax_rate_pct", label: "Effective Tax Rate", negate: true },
+  { key: "cost_of_risk_bps", label: "Cost of Risk (bps)", negate: true },
 ];
 
 function fmtVal(v: number | null | undefined, key: MetricKey | null): string {
   if (v == null) return "—";
   if (key === "effective_tax_rate_pct") return `${v.toFixed(1)}%`;
   if (key === "cost_of_risk_bps") return `${v.toFixed(1)}`;
-  return `€${v.toFixed(1)}M`;
+  return eurM(v);
 }
 
 function yoyPct(curr: number | null | undefined, prev: number | null | undefined): string | null {
-  if (curr == null || prev == null || prev === 0) return null;
-  const pct = ((curr - prev) / Math.abs(prev)) * 100;
-  return `${pct > 0 ? "+" : ""}${pct.toFixed(0)}%`;
+  const text = fmtChange(curr, prev);
+  return text === "n/a" ? null : text;
 }
 
 export default function IncomeStatement({ annual, entity }: Props) {
@@ -210,7 +210,12 @@ export default function IncomeStatement({ annual, entity }: Props) {
                   : row.key
                     ? (cmpData?.[row.key] as number | null | undefined) ?? null
                     : null;
-                const yoy = yoyPct(latestVal, priorVal);
+                const yoy =
+                  row.key === "effective_tax_rate_pct"
+                    ? latestVal != null && priorVal != null
+                      ? `${latestVal > priorVal ? "+" : ""}${(latestVal - priorVal).toFixed(1)}pp`
+                      : null
+                    : yoyPct(latestVal, priorVal);
 
                 return (
                   <tr
@@ -235,7 +240,7 @@ export default function IncomeStatement({ annual, entity }: Props) {
                         key={vi}
                         className={`text-right px-4 py-2.5 font-mono text-sm ${
                           row.isSubtotal ? "font-bold text-slate-200" : "text-slate-300"
-                        } ${v != null && v < 0 ? "text-red-400" : ""}`}
+                        } ${v != null && v < 0 ? (row.negate ? "text-emerald-400" : "text-red-400") : ""}`}
                       >
                         {fmtVal(v, row.key)}
                       </td>
@@ -244,7 +249,7 @@ export default function IncomeStatement({ annual, entity }: Props) {
                       {yoy ? (
                         <span
                           style={{
-                            color: yoy.startsWith("+") ? "#34d399" : yoy.startsWith("-") ? "#f87171" : "#94a3b8",
+                            color: yoy.startsWith(row.negate ? "-" : "+") ? "#34d399" : yoy.startsWith(row.negate ? "+" : "-") ? "#f87171" : "#94a3b8",
                           }}
                         >
                           {yoy}
@@ -266,9 +271,9 @@ export default function IncomeStatement({ annual, entity }: Props) {
         <TrendChart
           data={annual}
           metric="total_provisions_impairments"
-          title="Total Provisions & Impairments (€M)"
+          title="Total Provisions & Impairments (€M, negative = net release)"
           unit="M"
-          formatValue={(v) => `€${v.toFixed(1)}M`}
+          formatValue={(v) => eurM(v)}
           highlightEntity={entity}
         />
         <TrendChart
@@ -290,10 +295,10 @@ export default function IncomeStatement({ annual, entity }: Props) {
         columns={[
           { key: "gross_margin", label: "Gross Margin", format: (v) => `€${v.toFixed(0)}M`, higherIsBetter: true },
           { key: "net_operating_income", label: "Op. Profit", format: (v) => `€${v.toFixed(0)}M`, higherIsBetter: true },
-          { key: "total_provisions_impairments", label: "Prov. & Imp.", format: (v) => `€${v.toFixed(1)}M`, higherIsBetter: false },
-          { key: "pre_tax_profit", label: "Pre-Tax", format: (v) => `€${v.toFixed(0)}M`, higherIsBetter: true },
+          { key: "total_provisions_impairments", label: "Prov. & Imp.", format: (v) => eurM(v), higherIsBetter: false },
+          { key: "pre_tax_profit", label: "Pre-Tax", format: (v) => eurM(v, 0), higherIsBetter: true },
           { key: "effective_tax_rate_pct", label: "Tax Rate", format: (v) => `${v.toFixed(1)}%`, higherIsBetter: false },
-          { key: "net_profit", label: "Net Profit", format: (v) => `€${v.toFixed(0)}M`, higherIsBetter: true },
+          { key: "net_profit", label: "Net Profit", format: (v) => eurM(v, 0), higherIsBetter: true },
         ]}
       />
 

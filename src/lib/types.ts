@@ -85,8 +85,9 @@ export interface EntityMetrics {
   payout_ratio_pct?: number | null;
   retention_rate_pct?: number | null;
   dividend_yield_on_equity_pct?: number | null;
-  // YTD (partial-year) support: raw same-period prior-year snapshot, attached only
-  // to a YTD year's entry so growth can be measured like-for-like (H1 vs H1).
+  // YTD (partial-year) support: the same period one year earlier, on the same basis
+  // (€M flows actual, flow-over-stock ratios annualised). Attached only to a YTD
+  // year's entry so every comparison is like-for-like (9M vs 9M).
   ytd_prior?: EntityMetrics | null;
 }
 

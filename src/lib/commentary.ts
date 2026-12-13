@@ -159,10 +159,12 @@ export function generateCommentary(
   if (tpiNow != null && gmNow != null && gmNow > 0) {
     const tpiPctGm = (tpiNow / gmNow) * 100;
     if (tpiPctGm > 1) {
-      const tpiChange = tpiPrev != null && tpiPrev !== 0
+      const tpiChange = tpiPrev != null && tpiPrev > 0
         ? ((tpiNow - tpiPrev) / tpiPrev * 100).toFixed(0)
         : null;
-      const trendText = tpiChange != null
+      const trendText = tpiPrev != null && tpiPrev < 0
+        ? `against a net release of €${Math.abs(tpiPrev).toFixed(1)}M the year before`
+        : tpiChange != null
         ? (Number(tpiChange) > 0 ? `up ${tpiChange}% YoY` : `down ${Math.abs(Number(tpiChange))}% YoY`)
         : "no prior comparison";
 
@@ -170,6 +172,12 @@ export function generateCommentary(
         type: tpiPctGm > 10 ? "warning" : "insight",
         title: "Provisions & Impairments",
         text: `${entity}'s total provisions and impairments are €${tpiNow.toFixed(1)}M (${tpiPctGm.toFixed(1)}% of Gross Margin), ${trendText}. ${tpiPctGm > 10 ? "This is a material drag on profitability — review the non-financial asset impairment schedule and intangible write-down policy." : "Monitor trend relative to asset book growth."}`,
+      });
+    } else if (tpiPctGm < -1) {
+      commentaries.push({
+        type: "insight",
+        title: "Provisions & Impairments",
+        text: `${entity} released a net €${Math.abs(tpiNow).toFixed(1)}M of provisions and impairments (${Math.abs(tpiPctGm).toFixed(1)}% of Gross Margin), which added to profit. Releases do not recur by default, so strip them out when judging the run-rate.`,
       });
     }
   }

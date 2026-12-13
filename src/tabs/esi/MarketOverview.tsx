@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { EsiAnnualJSON, EsiQuarterlyJSON } from "../../lib/esiTypes";
 import { INVERSIS, MARKET_SV, MARKET_AV, AVG_SV } from "../../lib/esiEntities";
-import { COMMISSION_SUBTYPES, val, annualGrowth, fmtM, fmtPct, fmtPctPlain, type DisplayKey } from "../../lib/esiKpis";
+import { COMMISSION_SUBTYPES, val, annualGrowth, reportingFirmCount, fmtM, fmtPct, fmtPctPlain, type DisplayKey } from "../../lib/esiKpis";
 
 const ROF_INSTR: { key: DisplayKey; label: string }[] = [
   { key: "rof_renta_fija", label: "Renta fija" },
@@ -26,8 +26,8 @@ export default function MarketOverview({ annual, quarterly }: Props) {
   // ytdNote reads only _metadata.ytd; safe to reuse via a structural cast.
   const note = isYtd ? ytdNote(annual as unknown as AnnualJSON, year) : null;
 
-  const svCount = annual._metadata.entities.filter((e) => e.kind === "firm" && e.segment === "SV").length;
-  const avCount = annual._metadata.entities.filter((e) => e.kind === "firm" && e.segment === "AV").length;
+  const svCount = reportingFirmCount(annual, year, "SV");
+  const avCount = reportingFirmCount(annual, year, "AV");
 
   // Headline KPIs per segment (SV block, then AV block): revenue → income → bottom
   // line → return → efficiency. Efficiency is derived (gastos_explotacion ÷ margen
@@ -58,7 +58,7 @@ export default function MarketOverview({ annual, quarterly }: Props) {
         <div>
           <h2 className="text-xl font-bold text-white">Securities-firms market — overview</h2>
           <p className="text-sm text-slate-400 mt-1">
-            CNMV market totals ({svCount} Sociedades + {avCount} Agencias de Valores). Inversis (bank-basis) shown for reference.
+            CNMV market totals. {svCount} Sociedades and {avCount} Agencias de Valores publish individual accounts for this period. Inversis (bank-basis) shown for reference.
           </p>
         </div>
         <select value={year} onChange={(e) => setYear(e.target.value)}
@@ -79,7 +79,7 @@ export default function MarketOverview({ annual, quarterly }: Props) {
           <div className="flex items-center gap-2 mb-2">
             <span className="w-2.5 h-2.5 rounded-full" style={{ background: esiColor(seg.name) }} />
             <h3 className="text-sm font-semibold text-slate-200">{seg.label}</h3>
-            <span className="text-[11px] text-slate-500">· total de {seg.count} firmas</span>
+            <span className="text-[11px] text-slate-500">· total del mercado ({seg.count} firmas con datos individuales)</span>
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             {kpiDefs.map((k) => {

@@ -1,17 +1,8 @@
 import { Line, LineChart, ResponsiveContainer } from "recharts";
-import type { AnnualJSON, KPIDef, EntityName, MetricKey } from "../lib/types";
+import type { AnnualJSON, KPIDef, EntityName } from "../lib/types";
 import { ENTITY_COLORS } from "../lib/colors";
-import { POSITIVE_COLOR, NEGATIVE_COLOR } from "../lib/colors";
+import { POSITIVE_COLOR, NEGATIVE_COLOR, NEUTRAL_COLOR } from "../lib/colors";
 import { isYtdYear, ytdInfo, ytdPeriodTag } from "../lib/periods";
-
-// €M flow metrics: for a YTD year these are actual part-year figures, so their
-// momentum must be measured against the same period last year (ytd_prior), not
-// the prior full year. Ratio/bps metrics are annualised and compare to prior FY.
-const FLOW_EUR_KEYS = new Set<MetricKey>([
-  "net_fee_income", "gross_margin", "nii", "net_profit", "admin_expenses",
-  "staff_costs", "other_admin", "depreciation", "trading_and_other",
-  "net_operating_income", "pre_tax_profit", "total_provisions_impairments",
-]);
 
 interface Props {
   kpi: KPIDef;
@@ -28,18 +19,22 @@ export default function KPICard({ kpi, data, entity, selectedYear, peerRank, pee
   const idx = years.indexOf(selectedYear);
   const prior = idx > 0 ? years[idx - 1] : null;
 
-  const getValue = (y: string) =>
-    kpi.compute ? kpi.compute(data, entity, y) : (data.data[y]?.[entity]?.[kpi.key] as number) ?? null;
+  const getValue = (y: string, d: AnnualJSON = data) =>
+    kpi.compute ? kpi.compute(d, entity, y) : (d.data[y]?.[entity]?.[kpi.key] as number) ?? null;
 
   const currentVal = getValue(latest);
 
-  // For a YTD year, €M flow metrics compare like-for-like against the same
-  // period last year (ytd_prior); everything else compares to the prior year.
+  // A YTD year compares like-for-like with the same period last year (ytd_prior):
+  // part-year against full-year can flip the sign, since costs are not spread evenly.
+  // The KPI is evaluated on a copy of the data with that snapshot in place, so derived
+  // KPIs use the same formula on both sides.
   const ytd = isYtdYear(data, selectedYear);
   const ytdPrior = ytd ? data.data[selectedYear]?.[entity]?.ytd_prior : null;
-  const usedYtdPrior = !kpi.compute && ytdPrior != null && FLOW_EUR_KEYS.has(kpi.key);
-  const priorVal = usedYtdPrior
-    ? ((ytdPrior![kpi.key] as number) ?? null)
+  const priorVal = ytdPrior
+    ? getValue(selectedYear, {
+        ...data,
+        data: { ...data.data, [selectedYear]: { ...data.data[selectedYear], [entity]: ytdPrior } },
+      })
     : prior
       ? getValue(prior)
       : null;
@@ -55,7 +50,7 @@ export default function KPICard({ kpi, data, entity, selectedYear, peerRank, pee
       : null;
   const unitLabel = isPct ? "pp" : "%";
   const prevShort = `'${String(Number(selectedYear) - 1).slice(-2)}`;
-  const yoyLabel = usedYtdPrior
+  const yoyLabel = ytdPrior
     ? `${unitLabel} vs ${ytdPeriodTag(ytdInfo(data, selectedYear)!)} ${prevShort}`
     : ytd
       ? `${unitLabel} vs FY${prevShort}`
@@ -66,7 +61,9 @@ export default function KPICard({ kpi, data, entity, selectedYear, peerRank, pee
     value: getValue(y) ?? 0,
   }));
 
-  const isPositiveMove =
+  // The arrow shows the direction of the move; the colour shows whether it is good.
+  const isFlat = yoyDelta != null && Math.abs(yoyDelta) < 0.05;
+  const isGoodMove =
     yoyDelta != null ? (kpi.higherIsBetter ? yoyDelta > 0 : yoyDelta < 0) : null;
 
   // For a growth-rate KPI in a YTD year the headline is already H1-vs-H1, so a
@@ -121,9 +118,9 @@ export default function KPICard({ kpi, data, entity, selectedYear, peerRank, pee
         ) : yoyDelta != null ? (
           <span
             className="text-xs font-medium flex items-center gap-1"
-            style={{ color: isPositiveMove ? POSITIVE_COLOR : NEGATIVE_COLOR }}
+            style={{ color: isFlat ? NEUTRAL_COLOR : isGoodMove ? POSITIVE_COLOR : NEGATIVE_COLOR }}
           >
-            {isPositiveMove ? "\u25B2" : "\u25BC"} {Math.abs(yoyDelta).toFixed(1)}{yoyLabel}
+            {isFlat ? "=" : yoyDelta > 0 ? "\u25B2" : "\u25BC"} {Math.abs(yoyDelta).toFixed(1)}{yoyLabel}
           </span>
         ) : (
           <span className="text-xs text-slate-500">No prior data</span>

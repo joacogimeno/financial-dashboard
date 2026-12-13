@@ -1,5 +1,6 @@
 import type { Commentary, EntityName, MetricKey, QuarterlyJSON } from "./types";
 import { ENTITY_NAMES } from "./types";
+import { eurM, fmtChange, pctChange } from "./format";
 
 // ---------------------------------------------------------------------------
 // Quarterly automated intelligence.
@@ -24,18 +25,6 @@ function qv(
   return (data.data[q]?.[entity]?.[metric] as number) ?? null;
 }
 
-// Percentage change on absolute values, so the sign always means
-// "grew / shrank" regardless of how the metric is stored (costs are negative).
-function pctChange(now: number | null, then: number | null): number | null {
-  if (now == null || then == null || Math.abs(then) === 0) return null;
-  return ((Math.abs(now) - Math.abs(then)) / Math.abs(then)) * 100;
-}
-
-function fmtPct(p: number | null): string {
-  if (p == null) return "n/a";
-  return `${p >= 0 ? "+" : ""}${p.toFixed(0)}%`;
-}
-
 // ECB deposit facility rate, daily average per quarter (%). Add a row each quarter —
 // source: ECB Data Portal, series FM.D.U2.EUR.4F.KR.DFR.LEV. A quarter missing here
 // just gets neutral wording.
@@ -47,6 +36,9 @@ const ECB_DFR_AVG: Record<string, number> = {
   "2025-Q1": 2.79, "2025-Q2": 2.26, "2025-Q3": 2.0, "2025-Q4": 2.0,
   "2026-Q1": 2.0, "2026-Q2": 2.04, "2026-Q3": 2.29,
 };
+
+// Quarter-on-quarter move in the effective tax rate that is worth explaining.
+const TAX_SWING_PP = 5;
 
 // Direction of ECB rates vs the year-ago quarter, with a ready-made comparison text.
 function ratesYoY(q: string, yq: string | null): { dir: "up" | "down" | "flat"; text: string } | null {
@@ -85,17 +77,22 @@ function levelRank(
   return entries.map((e) => e.entity);
 }
 
-// Rank entities by YoY growth of a metric (higher growth is better).
+// Rank entities by YoY growth of a metric (higher growth is better). An entity whose
+// current figure is a loss ranks last: a smaller loss is not earnings growth.
 function growthRank(
   data: QuarterlyJSON,
   q: string,
   yq: string,
   metric: MetricKey,
 ): EntityName[] {
-  const entries = ENTITY_NAMES.map((e) => ({
-    entity: e,
-    value: pctChange(qv(data, q, e, metric), qv(data, yq, e, metric)),
-  })).filter((e) => e.value != null) as { entity: EntityName; value: number }[];
+  const LOSS_RANK_BASE = -1e6;
+  const entries = ENTITY_NAMES.map((e) => {
+    const now = qv(data, q, e, metric);
+    return {
+      entity: e,
+      value: now != null && now < 0 ? LOSS_RANK_BASE + now : pctChange(now, qv(data, yq, e, metric)),
+    };
+  }).filter((e) => e.value != null) as { entity: EntityName; value: number }[];
   entries.sort((a, b) => b.value - a.value);
   return entries.map((e) => e.entity);
 }
@@ -116,13 +113,18 @@ export function generateQuarterlyCommentary(
   // 1. Revenue momentum — Gross Margin with driver attribution ----------------
   const gm = qv(data, selectedQ, entity, "gross_margin");
   if (gm != null) {
-    const gmQoQ = pctChange(gm, qv(data, pq, entity, "gross_margin"));
+    const gmQoQText = fmtChange(gm, qv(data, pq, entity, "gross_margin"));
     const gmYoY = pctChange(gm, qv(data, yq, entity, "gross_margin"));
-    const niiYoY = pctChange(qv(data, selectedQ, entity, "nii"), qv(data, yq, entity, "nii"));
-    const nfiYoY = pctChange(
+    const gmYoYText = fmtChange(gm, qv(data, yq, entity, "gross_margin"));
+    const niiPair = [qv(data, selectedQ, entity, "nii"), qv(data, yq, entity, "nii")] as const;
+    const nfiPair = [
       qv(data, selectedQ, entity, "net_fee_income"),
       qv(data, yq, entity, "net_fee_income"),
-    );
+    ] as const;
+    const niiYoY = pctChange(...niiPair);
+    const nfiYoY = pctChange(...nfiPair);
+    const niiText = fmtChange(...niiPair);
+    const nfiText = fmtChange(...nfiPair);
 
     let driver = "";
     if (niiYoY != null && nfiYoY != null) {
@@ -131,13 +133,13 @@ export function generateQuarterlyCommentary(
           rates?.dir === "down" ? " as ECB easing compressed rate income"
           : rates?.dir === "up" ? `, which came despite a higher ECB deposit rate (average ${rates.text})`
           : "";
-        driver = ` Net fee income (${fmtPct(nfiYoY)} YoY) offset an NII decline (${fmtPct(niiYoY)} YoY)${rateText}.`;
+        driver = ` Net fee income (${nfiText} YoY) offset an NII decline (${niiText} YoY)${rateText}.`;
       } else if (niiYoY >= 0 && nfiYoY >= 0) {
-        driver = ` Both engines contributed — fees ${fmtPct(nfiYoY)} and NII ${fmtPct(niiYoY)} YoY.`;
+        driver = ` Both engines contributed — fees ${nfiText} and NII ${niiText} YoY.`;
       } else if (nfiYoY < 0 && niiYoY >= 0) {
-        driver = ` NII (${fmtPct(niiYoY)} YoY) carried the quarter while fee income softened (${fmtPct(nfiYoY)} YoY).`;
+        driver = ` NII (${niiText} YoY) carried the quarter while fee income softened (${nfiText} YoY).`;
       } else {
-        driver = ` Both fees (${fmtPct(nfiYoY)} YoY) and NII (${fmtPct(niiYoY)} YoY) contracted.`;
+        driver = ` Both fees (${nfiText} YoY) and NII (${niiText} YoY) contracted.`;
       }
     }
 
@@ -145,16 +147,29 @@ export function generateQuarterlyCommentary(
     out.push({
       type: growing ? "insight" : "warning",
       title: "Revenue Momentum",
-      text: `${entity} gross margin was €${gm.toFixed(1)}M in ${selectedQ} (${fmtPct(gmQoQ)} QoQ, ${fmtPct(gmYoY)} YoY).${driver}`,
+      text: `${entity} gross margin was €${gm.toFixed(1)}M in ${selectedQ} (${gmQoQText} QoQ, ${gmYoYText} YoY).${driver}`,
     });
   }
 
   // 2. Earnings & ROE positioning --------------------------------------------
+  // Pre-tax leads: a swing in the quarter's tax rate can move net profit the opposite
+  // way to the business, so any large swing is called out explicitly.
   const np = qv(data, selectedQ, entity, "net_profit");
+  const pt = qv(data, selectedQ, entity, "pre_tax_profit");
   const roe = qv(data, selectedQ, entity, "roe_pct");
-  if (np != null && roe != null) {
-    const npQoQ = pctChange(np, qv(data, pq, entity, "net_profit"));
-    const npYoY = pctChange(np, qv(data, yq, entity, "net_profit"));
+  if (np != null && pt != null && roe != null) {
+    const change = (metric: MetricKey, now: number) =>
+      `${fmtChange(now, qv(data, pq, entity, metric))} QoQ, ${fmtChange(now, qv(data, yq, entity, metric))} YoY`;
+    const etr = qv(data, selectedQ, entity, "effective_tax_rate_pct");
+    const etrPrior = qv(data, pq, entity, "effective_tax_rate_pct");
+    const rateText = (r: number) => (r < 0 ? "a tax credit" : `${r.toFixed(0)}%`);
+    let taxText = "";
+    if (etr != null && etrPrior != null && Math.abs(etr - etrPrior) >= TAX_SWING_PP) {
+      taxText =
+        etr < 0
+          ? `, helped by a tax credit (${rateText(etrPrior)} in the prior quarter)`
+          : `, ${etr < etrPrior ? "helped by a lower" : "held back by a higher"} tax rate (${rateText(etr)} vs ${rateText(etrPrior)} in the prior quarter)`;
+    }
     const roeR = levelRank(data, selectedQ, "roe_pct", true);
     const pos = roeR.indexOf(entity) + 1;
     const leader = roeR[0];
@@ -167,7 +182,7 @@ export function generateQuarterlyCommentary(
     out.push({
       type: "recommendation",
       title: "Earnings & Returns",
-      text: `Net profit of €${np.toFixed(1)}M (${fmtPct(npQoQ)} QoQ, ${fmtPct(npYoY)} YoY) lifts annualised ROE to ${roe.toFixed(1)}%, ranking #${pos}/${roeR.length} of peers. ${leaderText}`,
+      text: `Pre-tax ${pt < 0 ? "loss" : "profit"} was ${eurM(Math.abs(pt))} (${change("pre_tax_profit", pt)}). Net ${np < 0 ? "loss" : "profit"} was ${eurM(Math.abs(np))} (${change("net_profit", np)})${taxText}. Annualised ROE is ${roe.toFixed(1)}%, ranking #${pos}/${roeR.length} of peers. ${leaderText}`,
     });
   }
 
@@ -203,7 +218,7 @@ export function generateQuarterlyCommentary(
   // 4. Rate sensitivity (NII) -------------------------------------------------
   const nii = qv(data, selectedQ, entity, "nii");
   if (nii != null && gm != null && gm !== 0) {
-    const niiYoY = pctChange(nii, qv(data, yq, entity, "nii"));
+    const niiText = fmtChange(nii, qv(data, yq, entity, "nii"));
     const niiShare = (nii / gm) * 100;
     const peersDown = yq
       ? ENTITY_NAMES.filter((e) => {
@@ -220,13 +235,13 @@ export function generateQuarterlyCommentary(
       out.push({
         type: "warning",
         title: "Interest-Rate Dependency",
-        text: `NII of €${nii.toFixed(1)}M is ${niiShare.toFixed(0)}% of gross margin (${fmtPct(niiYoY)} YoY) — a high exposure ${easing ? "as the ECB eases" : "to ECB rate moves"}.${sectorText} ${easing ? "Each leg of rate normalisation puts" : "A turn to rate cuts would put"} a material slice of revenue at risk; fee diversification is the structural hedge.`,
+        text: `NII of €${nii.toFixed(1)}M is ${niiShare.toFixed(0)}% of gross margin (${niiText} YoY) — a high exposure ${easing ? "as the ECB eases" : "to ECB rate moves"}.${sectorText} ${easing ? "Each leg of rate normalisation puts" : "A turn to rate cuts would put"} a material slice of revenue at risk; fee diversification is the structural hedge.`,
       });
     } else {
       out.push({
         type: "insight",
         title: "Rate Resilience",
-        text: `NII is only ${niiShare.toFixed(0)}% of ${entity}'s gross margin (€${nii.toFixed(1)}M, ${fmtPct(niiYoY)} YoY).${sectorText} ${
+        text: `NII is only ${niiShare.toFixed(0)}% of ${entity}'s gross margin (${eurM(nii)}, ${niiText} YoY).${sectorText} ${
           rates?.dir === "up"
             ? "A fee-dominated mix captures less of the uplift from higher ECB rates, but leaves earnings less exposed when they fall."
             : "A fee-dominated mix cushions the earnings base against ECB rate cuts — a structural advantage over more rate-geared peers."

@@ -4,7 +4,7 @@ import {
   INVERSIS, MARKET_SV, MARKET_AV, AVG_SV, AVG_AV, INVERSIS_BASIS_NOTE,
 } from "../../lib/esiEntities";
 import {
-  LINE_ITEMS, annualGrowth, verdict, marketShare, rankInSegment, val,
+  LINE_ITEMS, annualGrowth, verdict, marketShare, rankInSegment, reportingFirmCount, val,
   fmtPct, fmtM, fmtPctPlain, type Verdict, type DisplayKey,
 } from "../../lib/esiKpis";
 import { esiCommentary } from "../../lib/esiCommentary";
@@ -44,8 +44,8 @@ export default function ComisionesRofBenchmark({ annual, quarterly }: Props) {
   const isYtd = annual._metadata.ytd?.[year] != null;
   const basis = isYtd ? annual._metadata.ytd![year].label + " vs prior-year H1" : "vs prior FY";
 
-  const svCount = annual._metadata.entities.filter((e) => e.kind === "firm" && e.segment === "SV").length;
-  const avCount = annual._metadata.entities.filter((e) => e.kind === "firm" && e.segment === "AV").length;
+  const svCount = reportingFirmCount(annual, year, "SV");
+  const avCount = reportingFirmCount(annual, year, "AV");
 
   const marketName = market === "AV" ? MARKET_AV : MARKET_SV;
   const otherName = market === "AV" ? MARKET_SV : MARKET_AV;
@@ -99,8 +99,8 @@ export default function ComisionesRofBenchmark({ annual, quarterly }: Props) {
       {/* What "market" means */}
       <div className="rounded-lg border border-slate-700/50 bg-slate-800/40 px-4 py-2.5 text-xs text-slate-400 leading-relaxed">
         <span className="text-slate-300 font-medium">Reading the comparison:</span> the “{marketLabel}” line is the
-        <span className="text-slate-300"> combined total of all {marketCount} {market === "AV" ? "Agencias" : "Sociedades"} de Valores</span> —
-        a sum, not an average. Growth % is scale-free, so it is the fair like-for-like. Where an absolute level matters, we also show the
+        <span className="text-slate-300"> combined total of the {market === "AV" ? "Agencias" : "Sociedades"} de Valores reporting to CNMV</span> —
+        a sum, not an average ({marketCount} publish individual accounts for this period). Growth % is scale-free, so it is the fair like-for-like. Where an absolute level matters, we also show the
         <span className="text-slate-300"> average firm</span> (market total ÷ number of firms) and Inversis's market share.
       </div>
 
@@ -136,9 +136,9 @@ export default function ComisionesRofBenchmark({ annual, quarterly }: Props) {
                 </div>
               </div>
               <p className="text-xs text-slate-500 mt-2">
-                {share != null && share <= 100 && <>≈ {share.toFixed(0)}% of the {marketLabel}</>}
+                {share != null && share <= 100 && <>Equivalent to {share.toFixed(0)}% of the {marketLabel}</>}
                 {share != null && share <= 100 && rank && rank.total >= 5 && " · "}
-                {rank && rank.total >= 5 && <>#{rank.rank} of {rank.total} {market} firms</>}
+                {rank && rank.total >= 5 && <>would rank #{rank.rank} against its {rank.total - 1} firms</>}
                 {(share == null || share > 100) && !(rank && rank.total >= 5) && (
                   <span className="text-slate-600">sin cuota comparable (el mercado apenas hace esta línea)</span>
                 )}
@@ -236,7 +236,7 @@ export default function ComisionesRofBenchmark({ annual, quarterly }: Props) {
 
       {/* Commentary */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {esiCommentary(annual, year).map((c, i) => <CommentaryBox key={i} commentary={c} />)}
+        {esiCommentary(annual, year, market).map((c, i) => <CommentaryBox key={i} commentary={c} />)}
       </div>
 
       <p className="text-[11px] text-slate-500 leading-relaxed">{INVERSIS_BASIS_NOTE}</p>
