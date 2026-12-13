@@ -144,4 +144,4 @@ export interface Commentary {
   text: string;
 }
 
-export type TabId = "summary" | "income_statement" | "efficiency" | "profitability" | "treasury" | "quarterly" | "capital_payout";
+export type TabId = "summary" | "income_statement" | "efficiency" | "profitability" | "treasury" | "quarterly" | "rolling" | "capital_payout";

@@ -18,10 +18,12 @@ import Efficiency from "./tabs/Efficiency";
 import Profitability from "./tabs/Profitability";
 import Treasury from "./tabs/Treasury";
 import QuarterlyView from "./tabs/QuarterlyView";
+import RollingView from "./tabs/RollingView";
 import CapitalPayout from "./tabs/CapitalPayout";
 import MarketOverview from "./tabs/esi/MarketOverview";
 import MarketTrends from "./tabs/esi/MarketTrends";
 import ComisionesRofBenchmark from "./tabs/esi/ComisionesRofBenchmark";
+import CapitalMarkets from "./tabs/esi/CapitalMarkets";
 import PeerClientLeague from "./tabs/esi/PeerClientLeague";
 
 const annual = annualRaw as unknown as AnnualJSON;
@@ -35,13 +37,11 @@ const esiAnnual = esiAnnualWithInversis(
   annual,
   quarterly,
 );
-// Drop 2021-Q4 from the ESI view: Inversis's bank-basis figure for it is a full-year
-// value (no Sept-2021 cumulative existed to difference into a standalone quarter), so
-// plotting it distorts the protagonist line — badly in indexed mode, where it becomes
-// the =100 base. Every series then starts at 2022-Q1 as a clean standalone quarter.
+// The securities-firm charts start at 2022-Q1. CNMV's 2021 perimeter is not comparable, and
+// 2021-Q4 is a seasonal peak that would distort every "indexed to 100" line as its base.
 function withoutQuarter(q: EsiQuarterlyJSON, drop: string): EsiQuarterlyJSON {
   const data = { ...q.data };
-  delete (data as Record<string, unknown>)[drop];
+  delete data[drop];
   return { ...q, quarters: q.quarters.filter((x) => x !== drop), data };
 }
 
@@ -55,12 +55,13 @@ const ESI_LATEST = String(esiAnnual._metadata.years[esiAnnual._metadata.years.le
 const ESI_FIRMS = reportingFirmCount(esiAnnual, ESI_LATEST, "SV") + reportingFirmCount(esiAnnual, ESI_LATEST, "AV");
 
 type View = "banking" | "esi";
-type EsiTabId = "esi_market" | "esi_trends" | "esi_benchmark" | "esi_league";
+type EsiTabId = "esi_market" | "esi_trends" | "esi_benchmark" | "esi_capital" | "esi_league";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "summary", label: "Executive Summary" },
   { id: "income_statement", label: "Income Statement" },
   { id: "quarterly", label: "Quarterly P&L" },
+  { id: "rolling", label: "Rolling 12M" },
   { id: "profitability", label: "Profitability" },
   { id: "treasury", label: "Treasury & BS" },
   { id: "efficiency", label: "Efficiency" },
@@ -71,6 +72,7 @@ const ESI_TABS: { id: EsiTabId; label: string }[] = [
   { id: "esi_market", label: "Market Overview" },
   { id: "esi_trends", label: "Tendencias & Outlook" },
   { id: "esi_benchmark", label: "Comisiones & ROF Benchmark" },
+  { id: "esi_capital", label: "ROF + FX" },
   { id: "esi_league", label: "Peer & Client League" },
 ];
 
@@ -196,6 +198,7 @@ export default function App() {
             {esiTab === "esi_market" && <MarketOverview annual={esiAnnual} quarterly={esiQuarterly} />}
             {esiTab === "esi_trends" && <MarketTrends annual={esiAnnual} quarterly={esiQuarterly} />}
             {esiTab === "esi_benchmark" && <ComisionesRofBenchmark annual={esiAnnual} quarterly={esiQuarterly} />}
+            {esiTab === "esi_capital" && <CapitalMarkets bank={quarterly} quarterly={esiQuarterly} />}
             {esiTab === "esi_league" && <PeerClientLeague annual={esiAnnual} quarterly={esiQuarterly} />}
           </>
         ) : (
@@ -206,6 +209,7 @@ export default function App() {
             {activeTab === "profitability" && <Profitability annual={annual} entity={selectedEntity} />}
             {activeTab === "treasury" && <Treasury annual={annual} quarterly={quarterly} entity={selectedEntity} />}
             {activeTab === "quarterly" && <QuarterlyView quarterly={quarterly} entity={selectedEntity} />}
+            {activeTab === "rolling" && <RollingView quarterly={quarterly} entity={selectedEntity} />}
             {activeTab === "capital_payout" && <CapitalPayout annual={annual} entity={selectedEntity} />}
           </>
         )}
