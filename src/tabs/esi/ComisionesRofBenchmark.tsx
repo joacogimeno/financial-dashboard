@@ -42,7 +42,7 @@ export default function ComisionesRofBenchmark({ annual, quarterly }: Props) {
   // user switch to SV.
   const [market, setMarket] = useState<"AV" | "SV">("AV");
   const isYtd = annual._metadata.ytd?.[year] != null;
-  const basis = isYtd ? annual._metadata.ytd![year].label + " vs prior-year H1" : "vs prior FY";
+  const basis = isYtd ? `${annual._metadata.ytd![year].label} vs same period last year` : "vs prior FY";
 
   const svCount = reportingFirmCount(annual, year, "SV");
   const avCount = reportingFirmCount(annual, year, "AV");

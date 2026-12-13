@@ -1,14 +1,14 @@
 # Financial Intelligence Suite
 
-Dashboard for benchmarking Spanish custodian/wealth management entities (Inversis, Allfunds, CACEIS, Cecabank, Renta 4) against BdE public financial data.
+Dashboard for benchmarking Spanish custodian/wealth management entities (Inversis, Allfunds, CACEIS, Cecabank, Renta 4) against Banco de España (BdE) public financial data, and Inversis against the CNMV securities-firm market.
 
 ## Quarterly Update Runbook
 
-Follow these steps each quarter after new BdE data is published.
+BdE and CNMV publish on different dates, so update each one when it is ready. `python3 extract/check_new_data.py` says whether either has a quarter the dashboard does not show.
 
-### 1. Download source files
+### 1. Download source files (BdE)
 
-From the [BdE public statements portal](https://www.bde.es/), download the four statement files for the new period (YYYYMM) into `../inversis-dashboard/Financial data/`:
+From the [BdE public statements portal](https://www.bde.es/), download the statement files for the new period (YYYYMM) into `../inversis-dashboard/Financial data/`:
 
 | File code | Statement |
 |-----------|-----------|
@@ -16,6 +16,10 @@ From the [BdE public statements portal](https://www.bde.es/), download the four 
 | `2701_YYYYMM.xls` | Balance — Activo |
 | `2702_YYYYMM.xls` | Balance — Pasivo |
 | `2703_YYYYMM.xls` | Balance — Patrimonio Neto |
+| `4702_YYYYMM.xls` | Ingresos y gastos reconocidos (OCI) |
+| `6794_YYYY12.xls`, `7701_YYYY12.xls` | December only: changes in equity, cash flow |
+
+Keep the `202109` files: they are only there to turn the full-year 2021 figures into a real fourth quarter.
 
 ### 2. Run extraction
 
@@ -28,6 +32,15 @@ Review the output for:
 - `RECON WARN` lines — quarterly sums that diverge from annual by >€1M
 - `ValueError` — unexpected column layout in a source file (template may have changed)
 - Entity coverage — all 5 entities should appear in the final summary table
+
+### 2b. CNMV securities firms
+
+```bash
+python3 extract/fetch_cnmv.py     # downloads every quarter newer than the local cache
+python3 extract/extract_cnmv.py   # rebuilds esi_annual.json and esi_quarterly.json
+```
+
+No period is typed in: both scripts work from what CNMV publishes and what is in the cache. Market totals come from the newest release that states them, because CNMV restates past figures.
 
 ### 3. Validate output
 
@@ -62,6 +75,7 @@ Spot-check: Executive Summary KPI cards, Quarterly tab trends, P&L Waterfall for
 
 ```bash
 npm run lint        # must pass with 0 errors
+npm test            # must pass
 npx tsc --noEmit -p tsconfig.app.json  # must pass
 ```
 

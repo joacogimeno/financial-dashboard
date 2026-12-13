@@ -1,6 +1,6 @@
 import type { EsiAnnualJSON, EsiQuarterlyJSON } from "../../lib/esiTypes";
 import { INVERSIS, MARKET_SV, MARKET_AV } from "../../lib/esiEntities";
-import { val, fmtM, fmtPctPlain, type DisplayKey } from "../../lib/esiKpis";
+import { val, annualGrowth, reportingFirmCount, fmtM, fmtPct, fmtPctPlain, type DisplayKey } from "../../lib/esiKpis";
 import EsiTrendChart from "../../components/esi/EsiTrendChart";
 import EsiStackedArea, { type Series } from "../../components/esi/EsiStackedArea";
 
@@ -98,8 +98,9 @@ export default function MarketTrends({ annual, quarterly }: Props) {
           </tbody>
         </table>
         <p className="text-[11px] text-slate-500 mt-3 leading-relaxed">
-          Ambos segmentos migran hacia <span className="text-slate-300">gestión de carteras y asesoramiento</span> (pago por consejo)
-          y la <span className="text-slate-300">custodia</span> pierde peso. Pero el punto de partida es opuesto: las
+          La <span className="text-slate-300">gestión de carteras</span> gana peso en ambos segmentos; el
+          <span className="text-slate-300"> asesoramiento</span> solo en las SV, donde la <span className="text-slate-300">custodia</span> pierde peso.
+          El punto de partida es opuesto: las
           <span className="text-slate-300"> SV</span> dependen de la ejecución; las <span className="text-slate-300">AV</span>, de la
           comercialización de IIC — el pool más relevante para el modelo de plataforma de Inversis.
         </p>
@@ -126,7 +127,7 @@ export default function MarketTrends({ annual, quarterly }: Props) {
           (cualitativo; no cifras de terceros).
         </p>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {DIRECTION.map((d) => (
+          {direction(annual).map((d) => (
             <div key={d.title} className="border-l-2 pl-3" style={{ borderColor: d.color }}>
               <p className="text-sm font-semibold text-slate-200">{d.title}</p>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed">{d.body}</p>
@@ -138,12 +139,34 @@ export default function MarketTrends({ annual, quarterly }: Props) {
   );
 }
 
-const DIRECTION: { title: string; body: string; color: string }[] = [
+// Figures come from the dataset, so the text cannot go stale when a quarter is added.
+function direction(annual: EsiAnnualJSON): { title: string; body: string; color: string }[] {
+  const years = annual._metadata.years.map(String);
+  const latest = years[years.length - 1];
+  const period = annual._metadata.ytd?.[latest]?.label ?? latest;
+  const fullYears = years.filter((y) => !annual._metadata.ytd?.[y]);
+  const pct = (entity: string, key: DisplayKey) => {
+    const g = annualGrowth(annual, entity, latest, key);
+    return g != null ? fmtPct(g) : "n.d.";
+  };
+  const peakYear = (entity: string, key: DisplayKey) =>
+    fullYears.reduce((best, y) =>
+      (val(annual.data[y]?.[entity], key) ?? -Infinity) > (val(annual.data[best]?.[entity], key) ?? -Infinity) ? y : best);
+  const peak = (entity: string) => {
+    const y = peakYear(entity, "margen_intereses");
+    return `${y} (${fmtM(val(annual.data[y]?.[entity], "margen_intereses") ?? 0)})`;
+  };
+  const exchange = annual._metadata.exchange_participation?.[latest];
+  const firms = (seg: "SV" | "AV") =>
+    `de ${reportingFirmCount(annual, fullYears[0], seg)} a ${reportingFirmCount(annual, latest, seg)}`;
+
+  return [
   {
     title: "Tipos de interés → margen de intereses a la baja",
     color: "#2563eb",
     body:
-      "Los datos muestran el NII del mercado SV y de Inversis en máximos en 2024 y ya cayendo en 2025–1S 2026. " +
+      `El margen de intereses de las SV tocó máximos en ${peak(MARKET_SV)} y el de Inversis en ${peak(INVERSIS)}; ` +
+      `en ${period} varían ${pct(MARKET_SV, "margen_intereses")} y ${pct(INVERSIS, "margen_intereses")}. ` +
       "Coincide con el ciclo del BCE (subidas 2022–23 hasta ~4%, bajadas 2024–25 hasta el 2%, y nuevas subidas desde junio de 2026, hasta el 2,50% en septiembre): " +
       "la contribución de tesorería por remuneración de saldos se comprime. Es el principal viento de cara del presupuesto.",
   },
@@ -151,7 +174,7 @@ const DIRECTION: { title: string; body: string; color: string }[] = [
     title: "De custodia a asesoramiento y gestión discrecional",
     color: "#7c3aed",
     body:
-      "El desglose de comisiones muestra gestión de carteras y asesoramiento ganando peso mientras la custodia lo pierde. " +
+      "En las Sociedades, gestión de carteras y asesoramiento ganan peso mientras la custodia lo pierde. " +
       "Encaja con el marco MiFID II y la Retail Investment Strategy de la UE (empuje al modelo de pago por asesoramiento) " +
       "y con la presión de precios estructural sobre la custodia. Favorece a plataformas con escala y servicios de valor añadido.",
   },
@@ -159,16 +182,18 @@ const DIRECTION: { title: string; body: string; color: string }[] = [
     title: "Crecimiento del patrimonio y de la actividad",
     color: "#0d9488",
     body:
-      "Los contratos de gestión discrecional crecen con fuerza (Cap.2 CNMV) y el volumen de renta variable repuntó (+28% 1S). " +
+      `En ${period}, los contratos de gestión discrecional de las SV varían ${pct(MARKET_SV, "contratos_gestion")} y los de las AV ` +
+      `${pct(MARKET_AV, "contratos_gestion")}; el volumen de renta variable intermediado, ${pct(MARKET_SV, "volumen_rv")} (Cap.2 CNMV). ` +
       "En línea con el crecimiento sostenido del patrimonio en fondos en España (datos Inverco/CNMV de IIC), que sostiene " +
       "las comisiones de distribución de IIC y de depósito por volumen aunque el margen unitario se estreche.",
   },
   {
-    title: "Consolidación del sector y concentración de la ejecución",
+    title: "Más Agencias y ejecución muy concentrada",
     color: "#db2777",
     body:
-      "El universo de Sociedades de Valores se reduce y el crecimiento agregado se concentra en pocas firmas (interdealer). " +
+      `Desde ${fullYears[0]}, las firmas con cuentas publicadas pasan ${firms("AV")} en las Agencias y ${firms("SV")} en las Sociedades. ` +
       "En ejecución bursátil dominan grandes bancos y brókeres internacionales; Inversis es un actor pequeño en ejecución " +
-      "directa (~0,6% equity), coherente con su modelo de plataforma/custodia B2B más que de trading direccional.",
+      `directa (${exchange?.inversis ? fmtPctPlain(exchange.inversis.rv) : "n.d."} en renta variable, ${period}), coherente con su modelo de plataforma/custodia B2B más que de trading direccional.`,
   },
-];
+  ];
+}

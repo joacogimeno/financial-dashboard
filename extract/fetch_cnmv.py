@@ -3,92 +3,65 @@
 Download CNMV ESI (Sociedades / Agencias de Valores) quarterly statistics into
 the raw cache consumed by extract_cnmv.py.
 
-For each quarter-end period it fetches two CNMV pages and harvests the Excel
-download links (opaque /webservices/verdocumento tokens):
+With no arguments it asks CNMV which quarter-ends are published and downloads
+every one newer than the cache, so no period is typed in anywhere.
+
+Four CNMV pages per quarter, whose Excel links are opaque /webservices tokens:
   * E01-YYYYMM  → aggregate P&L cuadros ("Cuenta de pérdidas y ganancias")
   * EA2-YYYYMM  → individual-entity anexos A.2.1 (SV) / A.2.2 (AV)
-and caches every workbook under:
-  <inversis-dashboard>/CNMV data/raw/<period>/{pyl,ind}_<i>.xls
+  * E02-YYYYMM  → Capítulo 2 market scale (staff, ROE, contracts, volumes)
+  * EA1-YYYYMM  → Anexo A1 stock-exchange participation
+cached as <inversis-dashboard>/CNMV data/raw/<period>/{pyl,ind,e02,ea1}_<i>.xls
 
-Idempotent: skips links/files already on disk. Run before extract_cnmv.py.
+Idempotent: files already on disk are kept. Run before extract_cnmv.py.
 
-Usage:  python extract/fetch_cnmv.py [YYYYMM ...]   (default: all PERIODS)
+Usage:  python extract/fetch_cnmv.py [YYYYMM ...]   (default: all new quarters)
 """
 import re
-import ssl
 import sys
-import urllib.request
-from pathlib import Path
 
-# Reuse the period list + cache location from the extractor.
-from extract_cnmv import PERIODS, RAW_DIR
+from check_new_data import CNMV_PAGE, cnmv_published, get
+from extract_cnmv import RAW_DIR, discover_periods
 
-BASE = "https://www.cnmv.es/portal/publicaciones/ConsultasEstadisticas?id=ESI"
-UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"}
-
-# CNMV's TLS chain fails Python's bundled CA verification on some machines
-# (corporate proxy / macOS keychain root absent from certifi); curl trusts it.
-# These are public, non-sensitive statistics, so fall back to an unverified
-# context if the default verified fetch raises.
-_VERIFIED = ssl.create_default_context()
-_UNVERIFIED = ssl._create_unverified_context()
+PAGES = {"pyl": "E01", "ind": "EA2", "e02": "E02", "ea1": "EA1"}
 
 
-def _get(url: str, timeout: int = 40) -> bytes:
-    req = urllib.request.Request(url, headers=UA)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_VERIFIED) as r:
-            return r.read()
-    except ssl.SSLError:
-        with urllib.request.urlopen(req, timeout=timeout, context=_UNVERIFIED) as r:
-            return r.read()
-
-
-def _excel_links(html: str) -> list[str]:
+def excel_links(html: str) -> list[str]:
     """Excel links carry the …F7mr05 token suffix; PDF links end …ONkBCrD."""
-    links = re.findall(
-        r'https://www\.cnmv\.es/webservices/verdocumento/ver\?e=[^"]+', html
-    )
+    links = re.findall(r'https://www\.cnmv\.es/webservices/verdocumento/ver\?e=[^"]+', html)
     return [u for u in links if u.endswith("F7mr05")]
 
 
-# Capítulo 2 (market scale) + Anexo A1 (exchange share) live in the newer
-# multi-quarter workbooks, so only a few recent periods are needed for the extras.
-EXTRAS_PERIODS = ["202512", "202606", "202506"]
-
-
-def fetch_period(period: str, extras: bool = False) -> None:
+def fetch_period(period: str) -> None:
+    links = {tag: excel_links(get(f"{CNMV_PAGE}&tipo={code}-{period}").decode("utf-8", "replace"))
+             for tag, code in PAGES.items()}
+    if not links["pyl"] or not links["ind"]:
+        raise SystemExit(f"{period}: CNMV lists no Excel files yet for the P&L or the individual accounts")
     pdir = RAW_DIR / period
     pdir.mkdir(parents=True, exist_ok=True)
-    codes = [("pyl", "E01"), ("ind", "EA2")]
-    if extras:
-        codes += [("e02", "E02"), ("ea1", "EA1")]
-    for tag, code in codes:
-        manifest = pdir / f"{tag}_links.txt"
-        if manifest.exists() and manifest.read_text().strip():
-            links = manifest.read_text().split()
-        else:
-            html = _get(f"{BASE}&tipo={code}-{period}").decode("latin-1", "replace")
-            links = _excel_links(html)
-            manifest.write_text("\n".join(links))
-        for i, url in enumerate(links):
+    for tag, urls in links.items():
+        (pdir / f"{tag}_links.txt").write_text("\n".join(urls))
+        for i, url in enumerate(urls):
             dest = pdir / f"{tag}_{i}.xls"
-            if not dest.exists() or dest.stat().st_size == 0:
-                dest.write_bytes(_get(url))
-        print(f"  {period}/{tag}: {len(links)} files")
+            if dest.exists() and dest.stat().st_size:
+                continue
+            body = get(url)
+            if body[:2] != b"PK" and body[:4] != b"\xd0\xcf\x11\xe0":
+                raise SystemExit(f"{period}/{tag}_{i}: the server did not return a workbook")
+            dest.write_bytes(body)
+        print(f"  {period}/{tag}: {len(urls)} files" + ("" if urls else "  (none published)"))
 
 
 def main():
-    periods = sys.argv[1:] or PERIODS
+    periods = sys.argv[1:]
+    if not periods:
+        latest = discover_periods()[-1]
+        periods = [p for p in cnmv_published() if p > latest]
+        if not periods:
+            print(f"Nothing new: the cache and CNMV both end at {latest}")
     for p in periods:
         print(f"[{p}]")
-        fetch_period(p, extras=p in EXTRAS_PERIODS)
-    # ensure extras are fetched even if not in the default period list
-    for p in EXTRAS_PERIODS:
-        if p not in periods:
-            print(f"[{p}] (extras)")
-            fetch_period(p, extras=True)
-    print("done")
+        fetch_period(p)
 
 
 if __name__ == "__main__":

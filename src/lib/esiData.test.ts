@@ -51,6 +51,24 @@ describe("market scale (Cap.2) + exchange participation (Anexo A1)", () => {
       }
     }
   });
+  it("the open year equals the sum of its quarters, and so does the year-ago base", () => {
+    for (const [year, window] of Object.entries(A._metadata.ytd ?? {})) {
+      for (const mkt of MARKETS) {
+        const rec = A.data[year][mkt];
+        for (const k of ["comisiones_netas", "margen_bruto", "rof"] as const) {
+          const sum = (back: number) =>
+            window.quarters.reduce((s, q) => s + Q.data[`${Number(q.slice(0, 4)) - back}${q.slice(4)}`][mkt][k]!, 0);
+          expect(rec[k]!, `${mkt} ${k}`).toBeCloseTo(sum(0), 1);
+          expect(rec.ytd_prior![k]!, `${mkt} ${k} a year earlier`).toBeCloseTo(sum(1), 1);
+        }
+      }
+    }
+  });
+  it("volumes cover the whole period, not its last quarter", () => {
+    const sv = (y: string) => A.data[y]["Sociedades de Valores"];
+    expect(sv("2025").volumen_rv!).toBeCloseTo(107674.4, 0); // four quarters of Cuadro 2.6.1
+    expect(sv("2024").volumen_rv ?? null).toBeNull(); // only its last quarter is available
+  });
   it("exchange participation includes Inversis with a plausible rank", () => {
     const ex = A._metadata.exchange_participation?.["2026"];
     expect(ex).toBeTruthy();
@@ -71,7 +89,10 @@ describe("esi_quarterly.json reconciles to annual", () => {
         for (const k of ["comisiones_netas", "margen_bruto"] as const) {
           const sum = qs.reduce((s, q) => s + (num((Q.data[q][mkt] as Record<string, unknown>)?.[k]) ?? 0), 0);
           const annual = num((A.data[yr][mkt] as Record<string, unknown>)?.[k]);
-          if (annual != null) expect(Math.abs(sum - annual), `${mkt} ${yr} ${k}`).toBeLessThan(0.6);
+          // FY2024 is the total CNMV restated in December 2025; its quarters were never
+          // restated, so they add up to the original, up to 2% away.
+          const tolerance = yr === "2024" ? annual! * 0.02 : 0.6;
+          if (annual != null) expect(Math.abs(sum - annual), `${mkt} ${yr} ${k}`).toBeLessThan(tolerance);
         }
       }
     }

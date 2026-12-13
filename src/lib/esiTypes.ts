@@ -48,10 +48,10 @@ export interface EsiMetrics {
   empleados?: number | null;                 // headcount (market)
   roe_cnmv?: number | null;                  // official CNMV ROE, pre-tax (market)
   contratos_gestion?: number | null;         // discretionary-mgmt contracts (market)
-  volumen_rv?: number | null;                // equity intermediation volume €M (market)
-  volumen_rf?: number | null;                // fixed-income intermediation volume €M (market)
-  cuota_bolsa_rv?: number | null;            // on-exchange equity share % (firm)
-  cuota_bolsa_total?: number | null;         // on-exchange total share % (firm)
+  volumen_rv?: number | null;                // equity intermediation volume €M, whole period (market)
+  volumen_rf?: number | null;                // fixed-income intermediation volume €M, whole period (market)
+  cuota_bolsa_rv?: number | null;            // on-exchange equity share %, year to date (firm)
+  cuota_bolsa_total?: number | null;         // on-exchange total share %, year to date (firm)
   // Same-period prior-year snapshot, present only on a YTD year's entry.
   ytd_prior?: EsiMetrics | null;
 }
@@ -77,6 +77,8 @@ export interface EsiAnnualJSON {
     unit: string;
     entities: EsiEntityMeta[];
     years: number[];
+    // Firms publishing individual accounts, by segment at that date.
+    firm_counts: Record<string, Record<EsiSegment, number>>;
     ytd?: Record<string, YtdMeta>;
     exchange_participation?: Record<string, ExchangeRanking>;
   };
@@ -89,6 +91,7 @@ export interface EsiQuarterlyJSON {
     source: string;
     unit: string;
     entities: EsiEntityMeta[];
+    firm_counts: Record<string, Record<EsiSegment, number>>;
   };
   quarters: string[];
   data: Record<string, Record<string, EsiMetrics>>;

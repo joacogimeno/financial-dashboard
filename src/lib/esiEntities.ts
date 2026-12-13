@@ -241,7 +241,6 @@ const AVG_FIELDS: (keyof EsiMetrics)[] = [
 ];
 
 function averageRecords<T extends EsiAnnualJSON | EsiQuarterlyJSON>(esi: T): T {
-  const firms = esi._metadata.entities.filter((e) => e.kind === "firm");
   const data: T["data"] = {} as T["data"];
   for (const [period, byEntity] of Object.entries(esi.data)) {
     const merged: Record<string, EsiMetrics> = { ...byEntity };
@@ -250,9 +249,7 @@ function averageRecords<T extends EsiAnnualJSON | EsiQuarterlyJSON>(esi: T): T {
       [MARKET_AV, AVG_AV, "AV"],
     ] as const) {
       const mkt = byEntity[mktName];
-      const n = firms.filter(
-        (f) => f.segment === seg && typeof byEntity[f.name]?.comisiones_netas === "number",
-      ).length;
+      const n = esi._metadata.firm_counts[period]?.[seg] ?? 0;
       if (mkt && n > 0) {
         const avg: EsiMetrics = {};
         for (const k of AVG_FIELDS) {

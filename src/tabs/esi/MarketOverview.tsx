@@ -215,7 +215,7 @@ function ScaleActivity({ annual, year }: { annual: EsiAnnualJSON; year: string }
   const sv = (k: DisplayKey) => val(annual.data[year]?.[MARKET_SV], k);
   const g = (k: DisplayKey) => annualGrowth(annual, MARKET_SV, year, k);
   const months = annual._metadata.ytd?.[year]?.months ?? 12;
-  const ytd = annual._metadata.ytd?.[year] != null;
+  const ytd = annual._metadata.ytd?.[year];
   // €k of a flow per employee, annualised for YTD years, for either market.
   const perEmpOf = (market: string, k: DisplayKey) => {
     const v = val(annual.data[year]?.[market], k), emp = val(annual.data[year]?.[market], "empleados");
@@ -234,7 +234,7 @@ function ScaleActivity({ annual, year }: { annual: EsiAnnualJSON; year: string }
       <h3 className="text-sm font-semibold text-slate-300 mb-1">Escala y actividad del mercado — SV vs AV</h3>
       <p className="text-[11px] text-slate-500 mb-4">
         Volúmenes intermediados, carteras gestionadas, productividad por empleado y ROE oficial (CNMV Cap.2 / Anexo A1).
-        {ytd ? " Volúmenes en H1; productividad anualizada." : ""}
+        {ytd ? ` Volúmenes acumulados ${ytd.label}; productividad anualizada.` : ""}
       </p>
       <p className="text-[11px] text-slate-400 uppercase tracking-wider mb-2">
         Volúmenes intermediados — Sociedades de Valores <span className="text-slate-600 normal-case">(la CNMV solo publica volúmenes por segmento para SV)</span>

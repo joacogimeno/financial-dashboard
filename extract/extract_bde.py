@@ -748,20 +748,24 @@ def main():
         elif month == 12:
             prior_period = f"{year}09"
         # Q1 (month=3): YTD = standalone, no prior
+        if prior_period and prior_period not in period_data:
+            # Nothing to subtract, so the year-to-date figure would pass for one quarter.
+            # The oldest file (202109) is only the anchor for the quarter after it.
+            continue
 
         for entity in ENTITY_NAMES:
             current = period_data[period].get(entity, {})
 
             for metric, val in current.items():
                 if metric in ytd_metrics:
-                    if prior_period and prior_period in period_data:
+                    if prior_period:
                         prior_val = period_data[prior_period].get(entity, {}).get(metric)
                         if val is not None and prior_val is not None:
                             standalone[entity][metric] = round(val - prior_val, 2)
                         else:
                             standalone[entity][metric] = val
                     else:
-                        # Q1 or no prior available — YTD IS standalone
+                        # Q1 — YTD IS standalone
                         standalone[entity][metric] = val
                 elif metric in pit_metrics:
                     standalone[entity][metric] = val
@@ -788,7 +792,7 @@ def main():
     quarterly_path = OUTPUT_DIR / "quarterly.json"
     with open(quarterly_path, "w") as f:
         json.dump(quarterly_output, f, indent=2, ensure_ascii=False)
-    print(f"Wrote {quarterly_path} ({len(all_periods)} quarters)")
+    print(f"Wrote {quarterly_path} ({len(quarterly_output['quarters'])} quarters)")
 
     # --- Reconciliation: quarterly Q1+Q2+Q3+Q4 should approximate annual ---
     RECONCILE_METRICS = ["gross_margin", "nii", "net_fee_income", "admin_expenses", "net_profit"]
@@ -797,6 +801,8 @@ def main():
     for period in annual_periods:
         yr = period[:4]
         q_labels = [f"{yr}-Q1", f"{yr}-Q2", f"{yr}-Q3", f"{yr}-Q4"]
+        if not all(q in quarterly_output["data"] for q in q_labels):
+            continue
         for entity in ENTITY_NAMES:
             for metric in RECONCILE_METRICS:
                 annual_val = annual_output["data"][yr].get(entity, {}).get(metric)

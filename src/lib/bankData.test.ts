@@ -89,8 +89,13 @@ describe("ESI commentary and market size", () => {
       }
     }
   });
-  it("counts only firms with accounts in the period, never Inversis", () => {
-    expect(reportingFirmCount(esi, "2026", "AV")).toBe(67);
-    expect(reportingFirmCount(esi, "2026", "SV")).toBe(35);
+  it("counts the firms CNMV lists in the period, in the segment they belong to, never Inversis", () => {
+    for (const seg of ["SV", "AV"] as const) {
+      const listed = esi._metadata.entities.filter(
+        (e) => e.kind === "firm" && e.segment === seg && e.name !== INVERSIS && esi.data["2026"][e.name]?.comisiones_netas != null,
+      );
+      expect(reportingFirmCount(esi, "2026", seg)).toBe(listed.length);
+      expect(listed.length).toBeGreaterThan(30);
+    }
   });
 });

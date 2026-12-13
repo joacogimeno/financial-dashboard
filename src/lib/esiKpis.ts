@@ -1,6 +1,5 @@
 // Line-item catalogue + benchmarking maths for the ESI view.
 import type { EsiAnnualJSON, EsiMetrics, EsiMetricKey } from "./esiTypes";
-import { INVERSIS } from "./esiEntities";
 
 // Display keys include one derived measure. CNMV does not disclose ROF per firm,
 // only comisiones netas and margen bruto, so "non-fee income" (margen bruto −
@@ -115,11 +114,7 @@ export function verdict(
 // holds every firm seen since 2021, including ones that have since left, so its length
 // is not the size of the market. Inversis is a bank and never counts.
 export function reportingFirmCount(data: EsiAnnualJSON, year: string, segment: "SV" | "AV"): number {
-  return data._metadata.entities.filter(
-    (e) =>
-      e.kind === "firm" && e.segment === segment && e.name !== INVERSIS &&
-      val(data.data[year]?.[e.name], "comisiones_netas") != null,
-  ).length;
+  return data._metadata.firm_counts[year]?.[segment] ?? 0;
 }
 
 // Inversis's share of a market aggregate for a line item (%).

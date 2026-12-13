@@ -27,6 +27,7 @@ the full-year figures (esi_annual.json, + current partial year as YTD).
 import json
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -38,15 +39,42 @@ INVERSIS_DIR = Path("/Users/joaco/inversis-dashboard")
 RAW_DIR = INVERSIS_DIR / "CNMV data" / "raw"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "data"
 
-# Cumulative quarter-end periods to parse (YYYYMM). 202109 anchors 2021-Q4.
-PERIODS = [
-    "202109", "202112",
-    "202203", "202206", "202209", "202212",
-    "202303", "202306", "202309", "202312",
-    "202403", "202406", "202409", "202412",
-    "202503", "202506", "202509", "202512",
-    "202603", "202606",
-]
+
+
+def discover_periods(raw: Path = None) -> list[str]:
+    """Quarter-end periods (YYYYMM) with both core workbooks in the raw cache.
+
+    Drop a new quarter into the cache (fetch_cnmv.py) and it is picked up here:
+    nothing in this script names a period. The oldest one only anchors the first
+    standalone quarter. A gap would silently corrupt the differencing, so it stops.
+    """
+    raw = raw or RAW_DIR
+    found = sorted(
+        d.name for d in raw.iterdir()
+        if d.is_dir() and re.fullmatch(r"20\d\d(03|06|09|12)", d.name)
+        and any(d.glob("pyl_*.xls")) and any(d.glob("ind_*.xls"))
+    )
+    if not found:
+        raise SystemExit(f"No CNMV periods cached in {raw} — run fetch_cnmv.py first")
+    for a, b in zip(found, found[1:]):
+        if next_period(a) != b:
+            raise SystemExit(f"Gap in the CNMV cache between {a} and {b} — run fetch_cnmv.py {next_period(a)}")
+    return found
+
+
+def next_period(p: str) -> str:
+    y, m = int(p[:4]), int(p[4:])
+    return f"{y + 1}03" if m == 12 else f"{y}{m + 3:02d}"
+
+
+def prev_in_year(p: str) -> str | None:
+    """The cumulative period to subtract for a standalone quarter (None for Q1)."""
+    return None if p[4:] == "03" else f"{p[:4]}{int(p[4:]) - 3:02d}"
+
+
+def ytd_label(p: str) -> str:
+    return {"03": "Q1", "06": "H1", "09": "9M"}[p[4:]] + f" {p[:4]}"
+
 
 ROMAN = {"03": "I", "06": "II", "09": "III", "12": "IV"}
 
@@ -118,6 +146,7 @@ def load_period(period: str) -> dict:
 # ---------------------------------------------------------------------------
 # Read a workbook regardless of .xls (BIFF) / .xlsx underlying format
 # ---------------------------------------------------------------------------
+@lru_cache(maxsize=None)
 def read_any(path: Path) -> pd.DataFrame:
     head = path.read_bytes()[:4]
     engine = "openpyxl" if head[:2] == b"PK" else "xlrd"
@@ -273,6 +302,45 @@ def parse_pyl_period(paths: list[Path], period: str) -> dict:
     return result
 
 
+def pyl_periods(paths: list[Path], period: str) -> set[str]:
+    """Cumulative periods a P&L release carries. The .xlsx layout republishes the
+    previous four quarter-ends next to its own; the old .xls has only its own."""
+    month = {v: k for k, v in ROMAN.items()}
+    held = {period}
+    for path in paths:
+        df = read_any(path)
+        head = " ".join(str(v).lower() for r in range(min(6, df.shape[0])) for v in df.iloc[r])
+        if "pérdidas y ganancias" in head:
+            held |= {y + month[q] for y, q in _colmap(df)}
+    return held
+
+
+class MarketTotals:
+    """SV/AV market totals, read from the release that states them consistently.
+
+    CNMV restates the past when firms are reclassified: the December 2025 release
+    moved ~EUR 2.7m of 9M 2025 net fees from AV to SV. Reading each period from its own
+    release compares new figures with superseded ones, so growth here uses the newest
+    release, as CNMV's own "% Var." columns do.
+    """
+
+    def __init__(self, periods: list[str]):
+        self.paths = {p: load_period(p)["pyl"] for p in periods}
+        self.held = {p: pyl_periods(self.paths[p], p) for p in periods}
+
+    def _newest(self, *wanted: str) -> str | None:
+        return next((p for p in sorted(self.held, reverse=True) if self.held[p].issuperset(wanted)), None)
+
+    def cumulative(self, period: str) -> dict:
+        return parse_pyl_period(self.paths[self._newest(period)], period)
+
+    def pair(self, period: str, before: str) -> tuple[dict, dict]:
+        """Both ends of a standalone quarter from ONE release, so a restatement never
+        lands in a single quarter. Without one (pre-2025) each comes from its own."""
+        release = self._newest(period, before)
+        return tuple(parse_pyl_period(self.paths[release or p], p) for p in (period, before))
+
+
 # ---------------------------------------------------------------------------
 # Parse individual-entity summaries (named peers + clients)
 # ---------------------------------------------------------------------------
@@ -320,22 +388,6 @@ UNIT = 1000.0  # thousands of euros per €M
 MARKET = {"SV": "Sociedades de Valores", "AV": "Agencias de Valores"}
 STOCK_FIELDS = {"fondos_propios", "activos_totales"}  # balance snapshots, never differenced
 
-# Standalone-quarter map: (label, period, prior period to subtract | None for Q1).
-QUARTERS = [
-    ("2021-Q4", "202112", "202109"),
-    ("2022-Q1", "202203", None), ("2022-Q2", "202206", "202203"),
-    ("2022-Q3", "202209", "202206"), ("2022-Q4", "202212", "202209"),
-    ("2023-Q1", "202303", None), ("2023-Q2", "202306", "202303"),
-    ("2023-Q3", "202309", "202306"), ("2023-Q4", "202312", "202309"),
-    ("2024-Q1", "202403", None), ("2024-Q2", "202406", "202403"),
-    ("2024-Q3", "202409", "202406"), ("2024-Q4", "202412", "202409"),
-    ("2025-Q1", "202503", None), ("2025-Q2", "202506", "202503"),
-    ("2025-Q3", "202509", "202506"), ("2025-Q4", "202512", "202509"),
-    ("2026-Q1", "202603", None), ("2026-Q2", "202606", "202603"),
-]
-FY = {"2021": "202112", "2022": "202212", "2023": "202312", "2024": "202412", "2025": "202512"}
-YTD_YEAR, YTD_PERIOD, YTD_PRIOR = "2026", "202606", "202506"  # H1 2026 vs H1 2025
-
 
 def _to_m(vals: dict) -> dict:
     return {k: (round(v / UNIT, 3) if v is not None else None)
@@ -374,13 +426,6 @@ def diff_records(cur: dict, prev: dict | None) -> dict:
 # Extra strategic data, merged onto the annual dataset. These live in the newer
 # multi-quarter workbooks, so a couple of period files cover the recent years.
 # ---------------------------------------------------------------------------
-E02_TARGETS = {  # dataset year -> (source period, (calendar year, roman quarter))
-    "2024": ("202512", ("2024", "IV")),
-    "2025": ("202606", ("2025", "IV")),
-    "2026": ("202606", ("2026", "II")),        # H1 2026
-}
-E02_YTD_PRIOR = ("202606", ("2025", "II"))     # H1 2025 for the 2026 YTD entry
-EA1_BY_YEAR = {"2025": "202512", "2026": "202606"}
 _ROMANS = ("I", "II", "III", "IV")
 
 
@@ -463,27 +508,27 @@ def parse_market_scale(period, yq):
             if v is not None:
                 out[seg][field] = round(v, 2)
 
-    # Volumes (contado): SV renta variable + renta fija (only SV is disclosed by segment)
-    dfv = _find_e02(period, "operaciones al contado")
-    if dfv is not None:
-        col = _colmap(dfv).get(yq)
-        if col is not None:
-            def sv_under(section_prefix):
-                insec = False
-                for r in range(dfv.shape[0]):
-                    s = re.sub(r"\s+", " ", str(dfv.iat[r, 0])).strip().lower()
-                    if s.startswith(section_prefix):
-                        insec = True
-                        continue
-                    if insec and s.startswith(SVN):
-                        return r
-                return None
-            rv, rf = sv_under("renta variable"), sv_under("total renta fija")
-            if rv is not None and num(dfv, rv, col) is not None:
-                out["SV"]["volumen_rv"] = round(num(dfv, rv, col), 1)
-            if rf is not None and num(dfv, rf, col) is not None:
-                out["SV"]["volumen_rf"] = round(num(dfv, rf, col), 1)
     return out
+
+
+def market_volumes(periods: list[str], end: str) -> dict:
+    """SV cash-market volumes (€M) for the year up to `end`. Unlike the P&L, Cuadro 2.6.1
+    is per quarter, not cumulative, so the quarters are added up. Empty when any quarter
+    of the year is missing. Only SV is disclosed by segment."""
+    total = {"volumen_rv": 0.0, "volumen_rf": 0.0}
+    for month in ("03", "06", "09", "12")[: int(end[4:]) // 3]:
+        yq = (end[:4], ROMAN[month])
+        df = next((d for d in (_find_e02(p, "operaciones al contado") for p in reversed(periods))
+                   if d is not None and yq in _colmap(d)), None)
+        if df is None:
+            return {}
+        col = _colmap(df)[yq]
+        for field, section in (("volumen_rv", "renta variable"), ("volumen_rf", "total renta fija")):
+            labels = [re.sub(r"\s+", " ", str(v)).strip().lower() for v in df.iloc[:, 0]]
+            start = next(i for i, t in enumerate(labels) if t.startswith(section))
+            row = next(i for i in range(start + 1, len(labels)) if labels[i].startswith("sociedades de valores"))
+            total[field] += _num(df.iat[row, col])
+    return {k: round(v, 1) for k, v in total.items()}
 
 
 def _norm_name(n):
@@ -494,12 +539,22 @@ def _norm_name(n):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _share_cols(df) -> tuple[int, int]:
+    """(equity, total) columns of Anexo A1's "En lo que va de año" block. The first block
+    is the latest quarter alone, which is not what a year's entry should show."""
+    cell = lambda r, c: re.sub(r"\s+", " ", str(df.iat[r, c])).strip().lower()
+    hdr, start = next((r, c) for r in range(8) for c in range(df.shape[1]) if cell(r, c) == "en lo que va de año")
+    find = lambda text: next(c for c in range(start, df.shape[1]) if cell(hdr + 1, c) == text)
+    return find("bolsas"), find("total")
+
+
 def parse_firm_shares(period):
     """{normalised_name: {cuota_bolsa_rv, cuota_bolsa_total}} from Anexo A1."""
     paths = sorted((RAW_DIR / period).glob("ea1_*.xls"))
     if not paths:
         return {}
     df = read_any(paths[0])
+    rv_col, tot_col = _share_cols(df)
     out = {}
     for r in range(df.shape[0]):
         n = df.iat[r, 0]
@@ -508,7 +563,7 @@ def parse_firm_shares(period):
         name = str(n).strip()
         if not name[:1].isalpha() or name.upper().startswith("TOTAL"):
             continue
-        rv, tot = df.iat[r, 1], df.iat[r, 5]
+        rv, tot = df.iat[r, rv_col], df.iat[r, tot_col]
         out[_norm_name(name)] = {
             "cuota_bolsa_rv": round(float(rv), 3) if isinstance(rv, (int, float)) and not pd.isna(rv) else None,
             "cuota_bolsa_total": round(float(tot), 3) if isinstance(tot, (int, float)) and not pd.isna(tot) else None,
@@ -524,6 +579,7 @@ def exchange_members(period):
     if not paths:
         return None
     df = read_any(paths[0])
+    rv_col, _ = _share_cols(df)
     rows = []
     for r in range(df.shape[0]):
         n = df.iat[r, 0]
@@ -533,7 +589,7 @@ def exchange_members(period):
         up = name.upper()
         if not name[:1].isalpha() or up.startswith(("TOTAL", "PRO MEMORIA", "PARTICIP", "DENOMINAC")):
             continue
-        rv = df.iat[r, 1]
+        rv = df.iat[r, rv_col]
         rvf = float(rv) if isinstance(rv, (int, float)) and not pd.isna(rv) else 0.0
         if rvf <= 0:
             continue
@@ -544,29 +600,54 @@ def exchange_members(period):
     return {"inversis": inv, "top": [{"name": m["name"], "rv": m["rv"]} for m in rows[:8]], "count": len(rows)}
 
 
-def augment_extras(annual_data, firm_names):
+def _latest_with(tag: str, periods: list[str], test=lambda p: True) -> str | None:
+    """Newest cached period that holds `tag` workbooks and passes `test`."""
+    return next((p for p in reversed(periods)
+                 if any((RAW_DIR / p).glob(f"{tag}_*.xls")) and test(p)), None)
+
+
+def unify_names(ind: dict) -> None:
+    """Give each firm one name (its latest) across periods, in place. CNMV changes
+    punctuation and legal suffixes between releases, which would split a firm's history
+    in two. A firm that moved between SV and AV stays split: it changed segment."""
+    key = lambda name, rec: (_norm_name(name), rec["_type"])
+    latest = {}
+    for p in sorted(ind):
+        for name, rec in ind[p].items():
+            latest[key(name, rec)] = name
+    for p, firms in ind.items():
+        renamed = {latest[key(n, r)]: r for n, r in firms.items()}
+        if len(renamed) != len(firms):
+            raise SystemExit(f"{p}: two firms share one normalised name — refine _norm_name")
+        ind[p] = renamed
+
+
+def augment_extras(annual_data, firm_names, periods, year_end):
     """Merge Cap.2 market-scale + Anexo A1 per-firm exchange share onto annual_data.
     Returns the on-exchange participation ranking to store in metadata."""
     exchange = {}
     market = {"SV": MARKET["SV"], "AV": MARKET["AV"]}
     try:
-        for year, (period, yq) in E02_TARGETS.items():
-            if year not in annual_data or not (RAW_DIR / period).is_dir():
+        for year, end in year_end.items():
+            yq = (year, ROMAN[end[4:]])
+            period = _latest_with("e02", periods, lambda p: yq in _colmap(_find_e02(p, "número de empleados")))
+            if period is None:
                 continue
             scale = parse_market_scale(period, yq)
+            scale["SV"].update(market_volumes(periods, end))
             for seg, mname in market.items():
-                if mname in annual_data[year]:
-                    annual_data[year][mname].update(scale[seg])
-            if year == "2026":  # attach same-period prior (H1 2025) for like-for-like growth
-                prior = parse_market_scale(E02_YTD_PRIOR[0], E02_YTD_PRIOR[1])
+                annual_data[year][mname].update(scale[seg])
+            if end[4:] != "12":  # same period last year, for like-for-like growth
+                yq = (str(int(year) - 1), ROMAN[end[4:]])
+                period = _latest_with("e02", periods, lambda p: yq in _colmap(_find_e02(p, "número de empleados")))
+                prior = parse_market_scale(period, yq) if period else {"SV": {}, "AV": {}}
+                prior["SV"].update(market_volumes(periods, yq[0] + end[4:]))
                 for seg, mname in market.items():
-                    tp = annual_data["2026"][mname].get("ytd_prior")
-                    if tp is not None:
-                        tp.update(prior[seg])
+                    annual_data[year][mname]["ytd_prior"].update(prior[seg])
         # Per-firm exchange share (SV/AV firms), matched by normalised name.
         norm_to_entity = {_norm_name(n): n for n in firm_names}
-        for year, period in EA1_BY_YEAR.items():
-            if year not in annual_data or not (RAW_DIR / period).is_dir():
+        for year, period in year_end.items():
+            if not any((RAW_DIR / period).glob("ea1_*.xls")):
                 continue
             for nkey, share in parse_firm_shares(period).items():
                 ent = norm_to_entity.get(nkey)
@@ -582,21 +663,38 @@ def augment_extras(annual_data, firm_names):
 
 
 def main():
+    periods = discover_periods()
+    latest = periods[-1]
+    # Year -> the cumulative period that represents it: December, or the latest
+    # quarter-end while the year is still open (shown as year-to-date).
+    year_end = {p[:4]: p for p in periods if p.endswith("12")}
+    ytd_year = None if latest.endswith("12") else latest[:4]
+    if ytd_year:
+        year_end[ytd_year] = latest
+    # Standalone quarters need the cumulative before them in the same year; the
+    # oldest cached period is only an anchor unless it is a first quarter.
+    quarters = [p for p in periods if prev_in_year(p) is None or prev_in_year(p) in periods]
+
+    market = MarketTotals(periods)
     agg, ind = {}, {}
-    for p in PERIODS:
+    for p in periods:
         print(f"· {p} …", end=" ", flush=True)
         files = load_period(p)
-        agg[p] = parse_pyl_period(files["pyl"], p)
+        agg[p] = market.cumulative(p)
         ind[p] = parse_individual_period(files["ind"])
         print(f"SV mb={agg[p]['SV'].get('margen_bruto')} "
               f"AV mb={agg[p]['AV'].get('margen_bruto')} firms={len(ind[p])}")
+    unify_names(ind)
+    # Firms publishing accounts per period, by the segment they belonged to at the time.
+    firms = {p: {seg: sum(r["_type"] == seg and r.get("comisiones_netas") is not None for r in recs.values())
+                 for seg in MARKET} for p, recs in ind.items()}
 
     # Entity metadata: market aggregates + every individual firm seen (union).
     segment = {MARKET["SV"]: "SV", MARKET["AV"]: "AV"}
     kind = {MARKET["SV"]: "market", MARKET["AV"]: "market"}
-    for p in PERIODS:
+    for p in periods:
         for firm, vals in ind[p].items():
-            segment.setdefault(firm, vals["_type"])
+            segment[firm] = vals["_type"]  # latest wins: some firms moved from AV to SV
             kind.setdefault(firm, "firm")
     entities_meta = [{"name": n, "segment": segment[n], "kind": kind[n]}
                      for n in [MARKET["SV"], MARKET["AV"]] + sorted(
@@ -604,38 +702,44 @@ def main():
 
     source = "CNMV - Estadísticas ESI (Sociedades y Agencias de Valores)"
 
-    # Annual: FY (December cumulative) + current year as H1 YTD, with a same-period
+    # Annual: FY (December cumulative) + an open year as YTD, with a same-period
     # prior-year snapshot (ytd_prior) per entity for like-for-like growth.
-    annual_data = {y: entity_records(agg[p], ind[p]) for y, p in FY.items()}
-    ytd_cur = entity_records(agg[YTD_PERIOD], ind[YTD_PERIOD])
-    ytd_prior = entity_records(agg[YTD_PRIOR], ind[YTD_PRIOR])
-    for name, rec in ytd_cur.items():
-        rec["ytd_prior"] = ytd_prior.get(name)
-    annual_data[YTD_YEAR] = ytd_cur
+    annual_data = {y: entity_records(agg[p], ind[p]) for y, p in year_end.items()}
+    if ytd_year:
+        before = f"{int(ytd_year) - 1}{latest[4:]}"
+        ytd_prior = entity_records(agg[before], ind[before])
+        for name, rec in annual_data[ytd_year].items():
+            rec["ytd_prior"] = ytd_prior.get(name)
 
     # Merge Capítulo 2 market-scale + Anexo A1 per-firm exchange share.
-    exchange = augment_extras(annual_data, [e["name"] for e in entities_meta if e["kind"] == "firm"])
+    exchange = augment_extras(annual_data, [e["name"] for e in entities_meta if e["kind"] == "firm"],
+                              periods, year_end)
 
     annual = {
         "_metadata": {
-            "description": "Annual CNMV ESI data (December = full year; current year = H1 YTD). Amounts in EUR millions.",
+            "description": "Annual CNMV ESI data (December = full year; an open year = year to date). Amounts in EUR millions.",
             "source": source,
             "unit": "EUR millions",
             "entities": entities_meta,
+            "firm_counts": {y: firms[p] for y, p in year_end.items()},
             "exchange_participation": exchange,
-            "years": [int(y) for y in FY] + [int(YTD_YEAR)],
-            "ytd": {YTD_YEAR: {"period": YTD_PERIOD, "months": 6, "label": "H1 2026",
-                                "quarters": ["2026-Q1", "2026-Q2"]}},
+            "years": [int(y) for y in year_end],
+            "ytd": {ytd_year: {
+                "period": latest, "months": int(latest[4:]), "label": ytd_label(latest),
+                "quarters": [period_to_quarter(p) for p in periods if p[:4] == ytd_year],
+            }} if ytd_year else {},
         },
         "data": annual_data,
     }
 
     # Quarterly: standalone quarters (cumulative differences).
     quarterly_data = {}
-    for label, p, prev in QUARTERS:
-        quarterly_data[label] = diff_records(
-            entity_records(agg[p], ind[p]),
-            entity_records(agg[prev], ind[prev]) if prev else None,
+    for p in quarters:
+        prev = prev_in_year(p)
+        now, before = market.pair(p, prev) if prev else (agg[p], None)
+        quarterly_data[period_to_quarter(p)] = diff_records(
+            entity_records(now, ind[p]),
+            entity_records(before, ind[prev]) if prev else None,
         )
     quarterly = {
         "_metadata": {
@@ -643,8 +747,9 @@ def main():
             "source": source,
             "unit": "EUR millions",
             "entities": entities_meta,
+            "firm_counts": {period_to_quarter(p): firms[p] for p in quarters},
         },
-        "quarters": [q[0] for q in QUARTERS],
+        "quarters": list(quarterly_data),
         "data": quarterly_data,
     }
 
