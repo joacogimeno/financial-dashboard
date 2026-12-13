@@ -3,10 +3,11 @@ import { ENTITY_NAMES } from "./types";
 
 // Update this each quarter to keep commentary accurate.
 const MACRO_CONTEXT = {
-  asOf: "2025-Q4",
-  rateEnvironment: "cutting" as "cutting" | "hiking" | "neutral",
-  // ECB deposit rate path: 4.00% (Jun'24) → 3.50% (Sep) → 3.25% (Oct) → 3.00% (Dec) → 2.75% (Jan'25) → 2.50% (Mar)
-  // Further cuts expected in 2026; sector NII compression broadly visible in FY2025 results.
+  asOf: "2026-Q3",
+  rateEnvironment: "hiking" as "cutting" | "hiking" | "neutral",
+  depositRate: "2.50%",
+  // ECB deposit rate path: 4.00% → 3.75% (Jun'24) → 3.50% (Sep) → 3.25% (Oct) → 3.00% (Dec) → 2.75% (Feb'25)
+  // → 2.50% (Mar) → 2.25% (Apr) → 2.00% (Jun'25), then hikes to 2.25% (17 Jun'26) and 2.50% (16 Sep'26).
 };
 
 function val(data: AnnualJSON, year: string, entity: EntityName, metric: MetricKey): number | null {
@@ -96,9 +97,9 @@ export function generateCommentary(
         ? `${peerNiiDeclines.length} of 5 peers saw NII decline YoY, confirming sector-wide rate cut impact.`
         : `Most peers maintained NII through balance sheet growth.`;
       const rateText = MACRO_CONTEXT.rateEnvironment === "cutting"
-        ? `ECB cuts have reduced the deposit rate to ~2.50% (${MACRO_CONTEXT.asOf}); further normalisation expected. Each additional -100bp represents ~€${(niiNow * 0.4).toFixed(0)}M at risk.`
+        ? `ECB cuts have reduced the deposit rate to ${MACRO_CONTEXT.depositRate} (${MACRO_CONTEXT.asOf}); further normalisation expected. Each additional -100bp represents ~€${(niiNow * 0.4).toFixed(0)}M at risk.`
         : MACRO_CONTEXT.rateEnvironment === "hiking"
-          ? `Current hiking cycle (${MACRO_CONTEXT.asOf}) provides NII tailwind, but liability repricing risk is growing.`
+          ? `The ECB has since turned to hikes (deposit rate ${MACRO_CONTEXT.depositRate} in ${MACRO_CONTEXT.asOf}), which supports NII but adds liability repricing risk.`
           : `Monitor NII sensitivity as rate cycle evolves (${MACRO_CONTEXT.asOf}).`;
       commentaries.push({
         type: "warning",
@@ -112,7 +113,7 @@ export function generateCommentary(
       commentaries.push({
         type: "insight",
         title: "Revenue Resilience",
-        text: `NII accounts for only ${niiShare.toFixed(0)}% of ${entity}'s Gross Margin (€${niiNow.toFixed(1)}M of €${gmNow.toFixed(1)}M).${niiTrendText} This fee-dominated mix provides structural resilience in the current ECB cutting cycle — a competitive advantage relative to more rate-exposed peers.`,
+        text: `NII accounts for only ${niiShare.toFixed(0)}% of ${entity}'s Gross Margin (€${niiNow.toFixed(1)}M of €${gmNow.toFixed(1)}M).${niiTrendText} This fee-dominated mix provides structural resilience ${MACRO_CONTEXT.rateEnvironment === "cutting" ? "in the current ECB cutting cycle" : "across the rate cycle"} — a competitive advantage relative to more rate-exposed peers.`,
       });
     }
   }

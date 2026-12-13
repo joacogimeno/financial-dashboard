@@ -144,7 +144,7 @@ const DIRECTION: { title: string; body: string; color: string }[] = [
     color: "#2563eb",
     body:
       "Los datos muestran el NII del mercado SV y de Inversis en máximos en 2024 y ya cayendo en 2025–1S 2026. " +
-      "Coincide con el ciclo del BCE (subidas 2022–23 hasta ~4%, bajadas 2024–25, entorno ~2% esperado 2026–27): " +
+      "Coincide con el ciclo del BCE (subidas 2022–23 hasta ~4%, bajadas 2024–25 hasta el 2%, y nuevas subidas desde junio de 2026, hasta el 2,50% en septiembre): " +
       "la contribución de tesorería por remuneración de saldos se comprime. Es el principal viento de cara del presupuesto.",
   },
   {

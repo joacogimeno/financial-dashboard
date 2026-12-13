@@ -47,6 +47,8 @@ const MACRO_CONTEXT = {
 };
 ```
 
+Also add the new quarter's average ECB deposit rate to `ECB_DFR_AVG` in `src/lib/quarterlyCommentary.ts`, which decides whether the Quarterly tab describes rates as rising or falling.
+
 ### 5. Build and review
 
 ```bash

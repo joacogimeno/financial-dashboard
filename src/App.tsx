@@ -32,6 +32,7 @@ const quarterly = quarterlyRaw as unknown as QuarterlyJSON;
 const esiAnnual = esiAnnualWithInversis(
   esiAnnualWithAverages(esiAnnualRaw as unknown as EsiAnnualJSON),
   annual,
+  quarterly,
 );
 // Drop 2021-Q4 from the ESI view: Inversis's bank-basis figure for it is a full-year
 // value (no Sept-2021 cumulative existed to difference into a standalone quarter), so

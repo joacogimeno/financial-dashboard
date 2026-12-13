@@ -143,14 +143,55 @@ function gateInvGross(m: EsiMetrics, comparable: boolean): EsiMetrics {
   return { ...m, comisiones_percibidas: null, comisiones_satisfechas: null };
 }
 
-export function esiAnnualWithInversis(esi: EsiAnnualJSON, bank: AnnualJSON): EsiAnnualJSON {
+// Balance-sheet items are point-in-time; everything else mapBankToEsi emits is a flow.
+const STOCK_KEYS = new Set<string>(["fondos_propios", "activos_totales"]);
+
+// Rebuild a cumulative Inversis record from standalone quarters: flows are summed,
+// stocks taken from the last quarter. Null if any quarter is missing.
+function inversisFromQuarters(bankQ: QuarterlyJSON, quarters: string[]): EsiMetrics | null {
+  const recs = quarters.map((q) => mapBankToEsi(bankQ.data[q]?.Inversis));
+  if (recs.length === 0 || recs.some((r) => r == null)) return null;
+  const rows = recs as unknown as Record<string, number | null>[];
+  const out: Record<string, number | null> = {};
+  for (const k of Object.keys(rows[0])) {
+    const vals = rows.map((r) => r[k]);
+    out[k] = STOCK_KEYS.has(k)
+      ? vals[vals.length - 1]
+      : vals.some((v) => v == null)
+        ? null
+        : Math.round((vals as number[]).reduce((s, v) => s + v, 0) * 100) / 100;
+  }
+  return out as EsiMetrics;
+}
+
+// Inversis's record for a year, on the SAME window as the CNMV data. Banco de España
+// and CNMV publish on different dates, so the bank file can already be at 9M while the
+// CNMV market is still at H1 — comparing those directly would overstate Inversis's
+// share and growth. When the windows differ, rebuild it from the CNMV year's quarters.
+function inversisForYear(esi: EsiAnnualJSON, bank: AnnualJSON, bankQ: QuarterlyJSON, year: string) {
+  const window = esi._metadata.ytd?.[year];
+  if (window && bank._metadata.ytd?.[year]?.period !== window.period) {
+    const priorQuarters = window.quarters.map((q) => `${Number(q.slice(0, 4)) - 1}${q.slice(4)}`);
+    return {
+      inv: inversisFromQuarters(bankQ, window.quarters),
+      prior: inversisFromQuarters(bankQ, priorQuarters),
+    };
+  }
+  const rec = bank.data[year]?.Inversis;
+  return { inv: mapBankToEsi(rec), prior: mapBankToEsi(rec?.ytd_prior) };
+}
+
+export function esiAnnualWithInversis(
+  esi: EsiAnnualJSON,
+  bank: AnnualJSON,
+  bankQ: QuarterlyJSON,
+): EsiAnnualJSON {
   const data: EsiAnnualJSON["data"] = {};
   for (const [year, byEntity] of Object.entries(esi.data)) {
     const merged: Record<string, EsiMetrics> = { ...byEntity };
-    const inv = mapBankToEsi(bank.data[year]?.Inversis);
+    const { inv, prior } = inversisForYear(esi, bank, bankQ, year);
     if (inv) {
       const gross = Number(year) >= INVERSIS_GROSS_FROM_YEAR;
-      const prior = mapBankToEsi(bank.data[year]?.Inversis?.ytd_prior);
       const rec = gateInvGross(inv, gross);
       merged[INVERSIS] = prior ? { ...rec, ytd_prior: gateInvGross(prior, gross) } : rec;
     }
